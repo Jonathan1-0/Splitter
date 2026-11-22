@@ -157,7 +157,11 @@
     $('#clave-cancelar').addEventListener('click', () => volverAPerfil());
     $('#perfil-cerrar-todas').addEventListener('click', cerrarTodas);
     for (const red of Object.keys(RED)) $(`#boton-${red}`).addEventListener('click', () => botonRed(red));
-    $('#perfil-borrar').addEventListener('click', abrirBorrar);
+    $('#perfil-borrar').addEventListener('click', () => window.avisar(
+      '¿Seguro que quieres borrar tu cuenta?',
+      'Se borran tu cuenta, tus audios y tus datos personales. No se puede deshacer.',
+      { confirmar: 'Sí, continuar', onConfirm: async () => abrirBorrar() },
+    ));
     $('#borrar-cancelar').addEventListener('click', () => volverAPerfil());
     dialogo.querySelector('[data-vista="borrar"]').addEventListener('submit', (event) => { event.preventDefault(); borrarCuenta(); });
     dialogo.querySelector('[data-vista="clave"]').addEventListener('submit', (event) => { event.preventDefault(); guardarClave(); });

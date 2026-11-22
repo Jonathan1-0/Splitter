@@ -29,10 +29,6 @@
     });
     container.replaceChildren(fragment);
   }
-  document.querySelectorAll('.mini-spectrum').forEach(element => {
-    const names = element.dataset.stems.split(' ');
-    drawWave(element, names, Math.round(32 / names.length));
-  });
 
   // CSS handles the reveal. No scroll loop or animation library is needed.
   const motion = matchMedia('(prefers-reduced-motion: reduce)');

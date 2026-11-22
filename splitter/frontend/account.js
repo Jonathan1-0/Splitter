@@ -527,6 +527,7 @@
     authHeaders,
     apiCuenta: api,
     crearDialogoCuenta: crearDialogo,
+    avisar,
     onSesion: (fn) => { listeners.add(fn); fn(); },
     setSesion,
     pedirCuenta,
@@ -540,7 +541,6 @@
     refrescarCuenta,
     contratarPro,
     cancelarPro,
-    avisar,
   });
 
   // Enlace del correo: "/#verificar=CODIGO" confirma el correo o guarda el correo nuevo.

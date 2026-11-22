@@ -4,15 +4,13 @@ import { animate, stagger } from 'https://cdn.jsdelivr.net/npm/motion@14.9.0/+es
 const EASE = [0.22, 1, 0.36, 1];
 const reduced = matchMedia('(prefers-reduced-motion: reduce)');
 const bars = [...document.querySelectorAll('.brand-bars rect')];
-// Tras la entrada, las barras del logo de la barra suben y bajan despacio sin parar (styles.css, .is-alive).
-const logo = document.querySelector('.site-header .brand-bars');
-const alive = () => logo?.classList.add('is-alive');
+// El logo queda quieto; solo se mueve, despacio, mientras el cursor esta encima (styles.css).
 const title = document.getElementById('page-title');
 
 function enterBars() {
   for (const bar of bars) Object.assign(bar.style, { opacity: '0', transform: 'translateY(40px)' });
   animate(bars, { opacity: [0, 1], y: [40, 0] }, { duration: 0.2, ease: EASE, delay: stagger(0.025) })
-    .finished.then(() => { bars.forEach((bar) => bar.removeAttribute('style')); alive(); });
+    .finished.then(() => bars.forEach((bar) => bar.removeAttribute('style')));
 }
 
 function enterTitle() {
@@ -50,26 +48,9 @@ function enterTitle() {
   })));
 }
 
-function setupLogoHover() {
-  const brand = document.querySelector('.brand');
-  let running = false;
-  brand.addEventListener('pointerenter', (event) => {
-    // Con el logo ya en movimiento continuo, el temblor chocaria con esa animacion: no se lanza.
-    if (running || reduced.matches || event.pointerType === 'touch' || logo?.classList.contains('is-alive')) return;
-    running = true;
-    const wobble = bars.map((bar, i) => animate(
-      bar,
-      { scaleY: i % 2 ? [1, 1.12, 0.7, 1] : [1, 0.62, 1.1, 1] },
-      { duration: 0.4, ease: EASE },
-    ).finished.then(() => bar.removeAttribute('style')));
-    Promise.all(wobble).then(() => { running = false; });
-  });
-}
-
 if (bars.length && title) {
-  setupLogoHover();
   if (!reduced.matches) {
     enterBars();
     enterTitle();
-  } else alive();   // con reducir movimiento la regla global deja las barras quietas
+  }
 }

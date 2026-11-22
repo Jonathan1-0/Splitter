@@ -52,7 +52,7 @@ button:focus-visible, a:focus-visible, label:not(.field):has(input:focus-visible
 .site-header { position: fixed; inset: 0 0 auto; z-index: 10; background: var(--nav-bg); border-bottom: 1px solid var(--line); }
 .nav-inner { max-width: 1280px; min-height: 72px; margin-inline: auto; padding: 12px 20px 12px 32px; display: flex; align-items: center; justify-content: space-between; gap: 20px; }
 .brand { display: inline-flex; align-items: center; gap: 12px; color: var(--text); }
-.brand-bars { display: block; height: 32px; width: auto; overflow: visible; fill: var(--text); }
+.brand-bars { display: block; height: 26px; width: auto; overflow: visible; fill: var(--text); }
 .brand-name { font-size: 22px; font-weight: 600; line-height: 1; letter-spacing: -.01em; color: var(--text); }
 .brand-bars rect { transform-box: fill-box; transform-origin: center; }
 .nav-actions { display: flex; align-items: center; gap: 28px; font-size: 14px; }
@@ -166,10 +166,6 @@ h2 { font-size: clamp(26px, 3vw, 36px); line-height: 1.15; letter-spacing: -.015
 #lente-modos { border-radius: 32px; }
 #lente-calidad { border-radius: 30px; }
 .lente-pastilla { inset: 0; border-radius: inherit; }.mode-card:has(input:focus-visible) { outline: 2px solid var(--accent); outline-offset: 7px; }
-.mini-spectrum { display: flex; gap: 4px; height: 88px; align-items: center; margin-bottom: 28px; }
-.mini-spectrum .stem-group { gap: 3px; }
-.mini-spectrum[data-tone="ash"] .wave-bar { background: var(--wave-ash); }
-.mini-spectrum[data-tone="pearl"] .wave-bar { background: var(--wave-pearl); }
 .mode-name { font-size: clamp(24px, 2.4vw, 32px); font-weight: 500; line-height: 1.25; letter-spacing: -.01em; margin-bottom: 12px; }
 .mode-description { color: var(--text-2); font-size: 17px; line-height: 1.5; max-width: 52ch; }
 .mode-caption { margin-top: auto; padding-top: 28px; color: var(--text-2); font-size: 15px; font-weight: 500; }
@@ -311,8 +307,10 @@ label.profile-field:has(input:focus-visible) { outline: none; }
 .back-link:hover { color: var(--text); }
 .back-link svg { transition: transform 200ms var(--ease); }
 .back-link:hover svg { transform: translateX(-4px); }
-.plans-page .plans { min-height: 100dvh; padding-top: 0; padding-bottom: clamp(64px, 9vw, 128px); }
-.plans-page .plans-inner { padding-top: clamp(32px, 6vw, 80px); }
+.plans-back { text-align: left; position: relative; z-index: 1; padding: 18px var(--plans-gutter) 0; }
+.plans-page { --plans-gutter: clamp(20px, 4vw, 56px); }
+.plans-page .plans { min-height: 100dvh; padding-top: 0; padding-inline: 0; padding-bottom: clamp(64px, 9vw, 128px); }
+.plans-page .plans-inner { padding-top: clamp(32px, 6vw, 80px); padding-inline: max(24px, calc((100% - 1216px) / 2)); }
 .wall { width: min(400px, calc(100% - 32px)); padding: 32px 28px 28px; border: 1px solid var(--line); border-radius: 28px; background: var(--bg-2); color: var(--text); text-align: center; }
 .wall::backdrop { background: color-mix(in srgb, var(--bg) 72%, transparent); }
 .wall h2 { margin: 0 0 12px; font-size: 22px; font-weight: 600; letter-spacing: -.01em; }
@@ -335,6 +333,11 @@ label.profile-field:has(input:focus-visible) { outline: none; }
 .back-button:hover svg { transform: translateX(-3px); }
 .wall-close { margin-top: 12px; padding: 8px; border: 0; background: none; color: var(--text-2); font-size: 14px; }
 .wall-close:hover { color: var(--text); }
+.wall-wide .wall-close { padding: 10px 26px; border: 0; border-radius: 999px; background: var(--accent-fill); color: var(--text-on-accent); font-size: 16px; font-weight: 500; }
+.wall-wide .wall-close:hover { color: var(--text-on-accent); transform: translateY(-2px); }
+/* Con una ventana abierta la pagina de atras no se desplaza: ni con la rueda fuera de la ventana ni al volver a entrar */
+html:has(dialog[open]) { overflow: hidden; scrollbar-gutter: stable; }
+dialog, .wall-wide .history-list { overscroll-behavior: contain; }
 /* Pago de Pro, avisos y "Mis audios" (account.js): mismos dialogos que el muro. */
 .wall-form { text-align: left; }
 .wall-form .login-fields { gap: 16px; }
@@ -431,6 +434,8 @@ label.profile-field:has(input:focus-visible) { outline: none; }
 .track-list { display: grid; margin: 12px 0 0; padding: 0; list-style: none; }
 .track-row { display: grid; grid-template-columns: minmax(110px, 1fr) auto minmax(0, 1.6fr) 4ch auto; align-items: center; gap: 16px; padding: 14px 0; border-bottom: 1px solid var(--line); }
 .track-row:last-child { border-bottom: 0; }
+.track-row { -webkit-user-select: none; user-select: none; }   /* al arrastrar rapido la barra, el cursor sale de ella y seleccionaba el texto de al lado */
+.track-row :is(input, .glass-range) { -webkit-user-drag: none; touch-action: pan-y; }
 /* Volumen de cada pista: deslizador con pastilla de vidrio liquido (index.js, glassRange). El input nativo va encima,
    invisible, con el pulgar del mismo tamano que la pastilla para que el reparto del recorrido coincida. Lo visible
    solo se mueve con transform; el vidrio (backdrop-filter + lente #glass-range-edge, que solo curva el canto) solo existe mientras se arrastra (.is-active). */
@@ -500,7 +505,6 @@ label.profile-field:has(input:focus-visible) { outline: none; }
 .reveal-ready.is-visible, .reveal-ready:focus-within { opacity: 1; transform: none; }
 @media (max-width: 900px) {
   .mode-card { padding: 28px 24px; }
-  .mini-spectrum { height: 72px; margin-bottom: 22px; }
 }
 @media (max-width: 760px) {
   .plans-grid { grid-template-columns: minmax(0, 1fr); max-width: 520px; }
@@ -512,7 +516,6 @@ label.profile-field:has(input:focus-visible) { outline: none; }
   .nav-actions { gap: 16px; }
   .mode-grid { grid-template-columns: 1fr; max-width: 520px; margin-inline: auto; }
   .mode-card { padding: 28px 26px; }
-  .mini-spectrum { max-width: 360px; width: 100%; align-self: center; }
   .quality-options { width: 100%; max-width: 520px; }
   .quality-pill { padding: 16px; }
   .action-row { flex-direction: column; align-items: stretch; text-align: center; }
@@ -550,16 +553,16 @@ label.profile-field:has(input:focus-visible) { outline: none; }
 /* Ventana de limite de separaciones (index.js): logo y nombre arriba al centro; las barras del logo suben y
    bajan despacio, sin parar, cada una a su ritmo. Con "reducir movimiento" se quedan quietas (regla global). */
 .limit-brand { display: flex; align-items: center; justify-content: center; gap: 12px; margin: 0 0 20px; }
-/* Logo de la ventana de limite, de la cabecera de Planes y de la barra del home (tras su entrada, .is-alive):
+/* Logo de la ventana de limite, de la cabecera de Planes y de la barra del home (solo con el cursor encima):
    sus barras suben y bajan despacio, sin parar. */
 .limit-logo { display: block; width: auto; height: 34px; overflow: visible; fill: var(--text); }
-:is(.limit-logo, .plans-header .brand-bars, .site-header .brand-bars.is-alive) rect { transform-box: fill-box; transform-origin: center; animation: limit-eq 3.6s ease-in-out infinite alternate; }
-:is(.limit-logo, .plans-header .brand-bars, .site-header .brand-bars.is-alive) rect:nth-child(1) { animation-duration: 3.2s; animation-delay: -1.4s; }
-:is(.limit-logo, .plans-header .brand-bars, .site-header .brand-bars.is-alive) rect:nth-child(2) { animation-duration: 4.1s; animation-delay: -2.6s; }
-:is(.limit-logo, .plans-header .brand-bars, .site-header .brand-bars.is-alive) rect:nth-child(3) { animation-duration: 3.6s; animation-delay: -.6s; }
-:is(.limit-logo, .plans-header .brand-bars, .site-header .brand-bars.is-alive) rect:nth-child(4) { animation-duration: 3.9s; animation-delay: -3.1s; }
-:is(.limit-logo, .plans-header .brand-bars, .site-header .brand-bars.is-alive) rect:nth-child(5) { animation-duration: 3.3s; animation-delay: -1.9s; }
-:is(.limit-logo, .plans-header .brand-bars, .site-header .brand-bars.is-alive) rect:nth-child(6) { animation-duration: 4.4s; animation-delay: -.9s; }
+:is(.limit-logo, .plans-header .brand-bars, .site-header .brand:is(:hover, :focus-visible) .brand-bars) rect { transform-box: fill-box; transform-origin: center; animation: limit-eq 3.6s ease-in-out infinite alternate; }
+:is(.limit-logo, .plans-header .brand-bars, .site-header .brand:is(:hover, :focus-visible) .brand-bars) rect:nth-child(1) { animation-duration: 3.2s; animation-delay: -1.4s; }
+:is(.limit-logo, .plans-header .brand-bars, .site-header .brand:is(:hover, :focus-visible) .brand-bars) rect:nth-child(2) { animation-duration: 4.1s; animation-delay: -2.6s; }
+:is(.limit-logo, .plans-header .brand-bars, .site-header .brand:is(:hover, :focus-visible) .brand-bars) rect:nth-child(3) { animation-duration: 3.6s; animation-delay: -.6s; }
+:is(.limit-logo, .plans-header .brand-bars, .site-header .brand:is(:hover, :focus-visible) .brand-bars) rect:nth-child(4) { animation-duration: 3.9s; animation-delay: -3.1s; }
+:is(.limit-logo, .plans-header .brand-bars, .site-header .brand:is(:hover, :focus-visible) .brand-bars) rect:nth-child(5) { animation-duration: 3.3s; animation-delay: -1.9s; }
+:is(.limit-logo, .plans-header .brand-bars, .site-header .brand:is(:hover, :focus-visible) .brand-bars) rect:nth-child(6) { animation-duration: 4.4s; animation-delay: -.9s; }
 @keyframes limit-eq { from { transform: scaleY(.5); } to { transform: scaleY(1); } }
 .limit-word { font-size: 24px; font-weight: 600; line-height: 1; letter-spacing: -.01em; color: var(--text); }
 
@@ -583,6 +586,7 @@ html.restore-in :is(#results-panel, #job-panel) { animation: panel-in 400ms var(
 
 /* Perfil: acciones de la cuenta y borrar */
 .profile-actions { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; margin-top: 22px; padding-top: 18px; border-top: 1px solid var(--line); }
+.profile-actions .text-button { text-decoration: underline; text-underline-offset: 4px; }
 .text-button-danger { color: #ff6b6b; }
 .text-button-danger:hover { color: #ff8f8f; }
 .profile-warning { margin: 0 0 18px; color: var(--text-2); line-height: 1.5; }
@@ -610,7 +614,8 @@ html.restore-in :is(#results-panel, #job-panel) { animation: panel-in 400ms var(
 .reset-mix { margin-top: 16px; }
 
 /* Planes: mismo encabezado que el inicio (marca a la izquierda, enlaces a la derecha). */
-.plans-header { display: block; padding: 0; border-bottom: 1px solid var(--line); }
+.plans-header { display: block; max-width: none; margin-inline: 0; padding: 0; border-bottom: 1px solid var(--line); }
+.plans-header .nav-inner { max-width: none; padding-inline: var(--plans-gutter); }
 .plans-header .brand { grid-column: auto; }
 
 /* Aparición al deslizar (solo la página principal, la primera vez) */
@@ -623,3 +628,8 @@ html.restore-in :is(#results-panel, #job-panel) { animation: panel-in 400ms var(
 html:is([data-vista="job"], [data-restore="job"]) .flow-block { min-height: calc(100svh - 72px); display: flex; flex-direction: column; justify-content: center; box-sizing: border-box; padding-top: 32px; padding-bottom: 32px; }
 html:is([data-vista="job"], [data-restore="job"]) #job-panel { width: 100%; max-width: 640px; margin: 0 auto; padding: clamp(28px, 4vw, 44px); text-align: center; }
 html:is([data-vista="job"], [data-restore="job"]) #job-panel .progress { margin-inline: auto; }
+
+/* ===== Ilustraciones de "¿Qué quieres hacer?" (estaticas, sin animacion) ===== */
+.mode-art { display: block; width: 100%; height: var(--mode-art-height, 156px); margin-bottom: 28px; overflow: visible; object-fit: contain; pointer-events: none; opacity: .9; transition: opacity 250ms ease; }
+.mode-card:has(input:checked) .mode-art { opacity: 1; }
+.mode-art .pulse { opacity: 0; }
