@@ -5,7 +5,6 @@ python-multipart
 modal
 sqlalchemy
 alembic
-pymysql
 psycopg[binary]
 cryptography
 bcrypt

@@ -1,4 +1,4 @@
-"""Respaldo de la base en un archivo JSON comprimido (sirve para MySQL y SQLite).
+"""Respaldo de la base en un archivo JSON comprimido (sirve para PostgreSQL y SQLite).
 
     .venv/bin/python -m scripts.respaldo guardar                 -> respaldos/splitter-AAAAMMDD-HHMM.json.gz
     .venv/bin/python -m scripts.respaldo guardar --dias 30       además borra los de más de 30 días

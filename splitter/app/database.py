@@ -20,11 +20,8 @@ def _argumentos_conexion() -> dict:
     ruta_ca = os.getenv("DB_SSL_CA")
     if not ruta_ca:
         return {}
-    ca = str(config.BASE_DIR / ruta_ca)
-    if DATABASE_URL.startswith("postgresql"):
-        # psycopg: exige TLS y revisa que el certificado sea del servidor (el ca.pem de Aiven)
-        return {"sslmode": "verify-full", "sslrootcert": ca}
-    return {"ssl": {"ca": ca}}  # pymysql
+    # psycopg: exige TLS y revisa que el certificado sea del servidor (el ca.pem de Aiven)
+    return {"sslmode": "verify-full", "sslrootcert": str(config.BASE_DIR / ruta_ca)}
 
 
 db_engine = create_engine(

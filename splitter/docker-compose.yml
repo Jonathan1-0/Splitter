@@ -1,8 +1,6 @@
 # Levantar Splitter igual en cualquier máquina:
 #   docker compose up --build
-# Usa la base de .env (DATABASE_URL). Para probar con una base local en MySQL:
-#   docker compose --profile local up --build
-# y en .env: DATABASE_URL=mysql+pymysql://splitter:splitter@mysql:3306/splitter
+# Usa la base de .env (DATABASE_URL).
 services:
   web:
     build: .
@@ -21,21 +19,5 @@ services:
       - ${CA_PEM:-./ca.pem}:/app/ca.pem:ro
     restart: unless-stopped
 
-  mysql:
-    profiles: ["local"]
-    image: mysql:8.4
-    environment:
-      MYSQL_DATABASE: splitter
-      MYSQL_USER: splitter
-      MYSQL_PASSWORD: splitter
-      MYSQL_ROOT_PASSWORD: splitter-root
-    volumes:
-      - mysql:/var/lib/mysql
-    healthcheck:
-      test: ["CMD", "mysqladmin", "ping", "-h", "127.0.0.1"]
-      interval: 5s
-      retries: 20
-
 volumes:
   datos:
-  mysql:
