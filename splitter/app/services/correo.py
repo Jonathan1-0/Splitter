@@ -1,12 +1,12 @@
-"""Envío de correos. Sin SMTP en .env, el texto sale en la terminal.
+"""Envío de correos con la API de Resend (HTTPS). Sin RESEND_API_KEY, el texto sale en la terminal.
 
 Cada correo va en texto plano y en HTML (mismo contenido), con el estilo de la página.
 """
 import html
+import json
 import logging
 import os
-import smtplib
-from email.message import EmailMessage
+import urllib.request
 from typing import List, Optional
 
 from .. import config
@@ -15,26 +15,38 @@ log = logging.getLogger("splitter.correo")
 
 
 def enviar(destino: str, asunto: str, texto: str, cuerpo_html: Optional[str] = None) -> None:
-    if not config.SMTP_USER:
-        log.info("Correo de prueba (no se envió, falta SPLITTER_SMTP_USER)\nPara: %s\nAsunto: %s\n%s", destino, asunto, texto)
+    api_key = os.getenv("RESEND_API_KEY", "").strip()
+    if not api_key:
+        log.info("Correo de prueba (no se envió, falta RESEND_API_KEY)\nPara: %s\nAsunto: %s\n%s", destino, asunto, texto)
         return
-    # Seguro extra: si corre pytest, nunca se manda un correo real (aunque .env tenga el SMTP)
+    # Seguro extra: si corre pytest, nunca se manda un correo real
     if os.getenv("PYTEST_CURRENT_TEST"):
         log.info("Correo de prueba (no se envió, corren las pruebas)\nPara: %s\nAsunto: %s", destino, asunto)
         return
-    mensaje = EmailMessage()
-    mensaje["From"] = f"{config.SMTP_NOMBRE} <{config.SMTP_FROM or config.SMTP_USER}>"
-    if config.CONTACTO_EMAIL:
-        mensaje["Reply-To"] = config.CONTACTO_EMAIL  # las respuestas llegan al correo de contacto
-    mensaje["To"] = destino
-    mensaje["Subject"] = asunto
-    mensaje.set_content(texto)
+    remitente = config.SMTP_FROM or "no-reply@splitter.company"
+    datos = {
+        "from": f"{config.SMTP_NOMBRE} <{remitente}>",
+        "to": [destino],
+        "subject": asunto,
+        "text": texto,
+    }
     if cuerpo_html:
-        mensaje.add_alternative(cuerpo_html, subtype="html")
-    with smtplib.SMTP(config.SMTP_HOST, config.SMTP_PORT, timeout=15) as servidor:
-        servidor.starttls()
-        servidor.login(config.SMTP_USER, config.SMTP_PASSWORD)
-        servidor.send_message(mensaje)
+        datos["html"] = cuerpo_html
+    if config.CONTACTO_EMAIL:
+        datos["reply_to"] = config.CONTACTO_EMAIL  # las respuestas llegan al correo de contacto
+    peticion = urllib.request.Request(
+        "https://api.resend.com/emails",
+        data=json.dumps(datos).encode("utf-8"),
+        headers={
+            "Authorization": f"Bearer {api_key}",
+            "Content-Type": "application/json",
+            "User-Agent": "splitter/1.0",
+        },
+        method="POST",
+    )
+    # Render gratis bloquea los puertos SMTP; la API va por HTTPS (443). Un error HTTP lanza excepción.
+    with urllib.request.urlopen(peticion, timeout=15) as respuesta:
+        respuesta.read()
 
 
 def enviar_aviso(
