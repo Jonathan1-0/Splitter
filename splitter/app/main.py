@@ -158,10 +158,11 @@ def _check_format(fmt: str) -> str:
 
 
 def _stem_path(job: Job, stem: str) -> Path:
+    """La pista en disco (si hace falta, se baja del Volume de Modal: llamar en un hilo)."""
     if job.status != DONE:
         raise HTTPException(409, "El trabajo todavía no termina.")
-    path = job.stem_files.get(stem)
-    if path is None or not path.exists():
+    path = manager.archivo(job, stem)
+    if path is None:
         raise HTTPException(404, "Esa pista no existe en este trabajo.")
     return path
 
@@ -353,7 +354,7 @@ async def stem_preview(
 ):
     """MP3 ligero para escuchar en la página."""
     job = await run_in_threadpool(_job_para_archivo, job_id, firma, usuario)
-    path = _stem_path(job, stem)
+    path = await run_in_threadpool(_stem_path, job, stem)
     try:
         mp3 = await run_in_threadpool(media.convert, path, "mp3", preview=True)
     except RuntimeError as exc:
@@ -375,7 +376,7 @@ async def stem_download(
         raise HTTPException(403, "Esta pista solo se puede escuchar.")
     job = await run_in_threadpool(_job_para_archivo, job_id, firma, usuario)
     fmt = _check_format(format)
-    path = _stem_path(job, stem)
+    path = await run_in_threadpool(_stem_path, job, stem)
     try:
         out = await run_in_threadpool(media.convert, path, fmt)
     except RuntimeError as exc:
@@ -401,8 +402,9 @@ async def download_all(
     fmt = _check_format(format)
     if job.status != DONE:
         raise HTTPException(409, "El trabajo todavía no termina.")
+    pistas = {stem: await run_in_threadpool(_stem_path, job, stem) for stem in job.stem_files}
     try:
-        zip_path = await run_in_threadpool(media.build_zip, job.stem_files, fmt, job.original_name, job.out_dir)
+        zip_path = await run_in_threadpool(media.build_zip, pistas, fmt, job.original_name, job.out_dir)
     except RuntimeError as exc:
         raise HTTPException(500, str(exc))
     if prepare:

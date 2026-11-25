@@ -77,6 +77,9 @@ MODAL_APP = os.getenv("SPLITTER_MODAL_APP", "splitter-gpu-l4")
 MODAL_APP_PRO = os.getenv("SPLITTER_MODAL_APP_PRO", "splitter-gpu-l40s")
 # Minutos que se espera una GPU. 0 = sin límite
 MODAL_START_MINUTES = _int("SPLITTER_MODAL_START_MINUTES", 5)
+# Volume de Modal donde se guardan las pistas de las cuentas (el disco del servidor es solo caché).
+# Vacío = solo en disco. Con el motor de prueba (fake) va vacío por defecto.
+VOLUMEN = os.getenv("SPLITTER_VOLUMEN", "splitter-audios" if ENGINE == "modal" else "").strip()
 
 # Quién puede llamar a la API desde otra página. Vacío = solo la misma página (lo normal,
 # porque la API sirve el front). Ejemplo: https://splitter.mx,https://www.splitter.mx

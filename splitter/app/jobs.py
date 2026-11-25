@@ -16,7 +16,7 @@ from typing import Dict, List, Optional
 
 from sqlalchemy.exc import SQLAlchemyError
 
-from . import config, media
+from . import almacen, config, media
 from .database import SessionLocal, ahora_utc
 from .engine import gpu_seconds_del_hilo
 from .models.tablas import Trabajo
@@ -56,6 +56,9 @@ class Job:
     expires_at: Optional[float] = None  # cuándo se borran sus pistas
     version: int = 0  # sube con cada cambio
     prioridad: int = 1  # 0 = Pro y admin (pasan primero en la cola), 1 = los demás
+    # Lo que va en ruta_archivo de cada pista (Volume de Modal o ruta en disco)
+    rutas: Dict[str, str] = field(default_factory=dict)
+    en_volumen: bool = False  # sus pistas están en el Volume; en disco son solo caché
 
     def touch(self) -> None:
         self.version += 1
@@ -71,10 +74,14 @@ def _job_desde_fila(fila: Trabajo) -> Optional[Job]:
     status = ESTADOS_JOB[fila.estado]
     ahora = ahora_utc()
     vigentes = [r for r in fila.resultados if r.expira_en > ahora]
-    stems = {r.stem: Path(r.ruta_archivo) for r in vigentes}
+    carpeta = config.DATA_DIR / fila.id
+    # Las del Volume se bajan a su caché en disco cuando se piden
+    stems = {
+        r.stem: carpeta / "out" / f"{r.stem}.wav" if almacen.es_remota(r.ruta_archivo) else Path(r.ruta_archivo)
+        for r in vigentes
+    }
     if status == DONE and not stems:
         return None
-    carpeta = config.DATA_DIR / fila.id
     return Job(
         id=fila.id,
         usuario_id=fila.usuario_id,
@@ -94,6 +101,7 @@ def _job_desde_fila(fila: Trabajo) -> Optional[Job]:
         created_at=_segundos(fila.creado_en),
         finished_at=_segundos(fila.terminado_en),
         expires_at=max((_segundos(r.expira_en) for r in vigentes), default=None),
+        en_volumen=any(almacen.es_remota(r.ruta_archivo) for r in vigentes),
     )
 
 
@@ -167,6 +175,15 @@ class JobManager:
                     break
             self._order.insert(lugar, job.id)
 
+    def archivo(self, job: Job, stem: str) -> Optional[Path]:
+        """La pista en disco; si Render borró la caché, se baja del Volume."""
+        path = job.stem_files.get(stem)
+        if path is None:
+            return None
+        if not path.exists() and job.en_volumen:
+            almacen.asegurar(job.id, stem, path)
+        return path if path.exists() else None
+
     def get(self, job_id: str) -> Optional[Job]:
         """Busca en memoria y luego en la base."""
         job = self.jobs.get(job_id)
@@ -198,6 +215,7 @@ class JobManager:
                 return False
             repo_trabajos.marcar_borrado(db, job_id, ahora_utc(), cancelado=activo)
         shutil.rmtree(config.DATA_DIR / job_id, ignore_errors=True)
+        almacen.borrar(job_id)
         return True
 
     def _run(self) -> None:
@@ -259,6 +277,9 @@ class JobManager:
                 except Exception:   # sin la pista de comparar el trabajo sigue sirviendo
                     log.exception("No se pudo crear la pista %s de %s", comparar["stem"], job.id)
             job.stem_files = keep
+            if job.usuario_id is not None:  # sin cuenta no hay historial: se queda en disco
+                job.rutas = almacen.subir(job.id, keep)
+                job.en_volumen = any(almacen.es_remota(r) for r in job.rutas.values())
             job.expires_at = self._vencimiento(job)
             job.status, job.progress, job.message = DONE, 1.0, MENSAJES[DONE]
         except Exception as exc:
@@ -319,7 +340,7 @@ class JobManager:
                     ahora,
                     job.error,
                     job.gpu_seconds,
-                    {stem: str(ruta) for stem, ruta in job.stem_files.items()},
+                    job.rutas or {stem: str(ruta) for stem, ruta in job.stem_files.items()},
                     expira_en,
                 )
             return True
@@ -360,6 +381,7 @@ class JobManager:
             return False
 
     def _clean_loop(self) -> None:
+        vueltas = 0
         while not self._stop.wait(60):
             cutoff = time.time() - config.JOB_TTL_MINUTES * 60
             for job_id, job in list(self.jobs.items()):
@@ -367,16 +389,50 @@ class JobManager:
                     self.jobs.pop(job_id, None)
             for d in config.DATA_DIR.iterdir():
                 if d.is_dir() and re.fullmatch(r"[0-9a-f]{32}", d.name) and d.name not in self.jobs:
-                    if d.stat().st_mtime < cutoff and not self._sigue_vigente(d.name):
+                    if _ultimo_uso(d) < cutoff and not self._disco_necesario(d.name):
                         log.info("Borrando archivos expirados de %s", d.name)
                         shutil.rmtree(d, ignore_errors=True)
+            vueltas += 1
+            if vueltas % 30 == 0:  # el Volume, cada media hora
+                self._limpiar_volumen(cutoff)
 
-    def _sigue_vigente(self, job_id: str) -> bool:
-        """Los trabajos con cuenta se guardan hasta su fecha de vencimiento."""
+    def _disco_necesario(self, job_id: str) -> bool:
+        """True si el disco es la única copia de alguna pista vigente.
+        Si todas están en el Volume, lo del disco es caché y se puede borrar."""
         try:
             with SessionLocal() as db:
                 fila = repo_trabajos.obtener(db, job_id)
-                return fila is not None and any(r.expira_en > ahora_utc() for r in fila.resultados)
+                return fila is not None and any(
+                    r.expira_en > ahora_utc() and not almacen.es_remota(r.ruta_archivo) for r in fila.resultados
+                )
         except SQLAlchemyError:
             log.exception("No se pudo revisar si %s sigue vigente", job_id)
             return True  # ante la duda no se borra
+
+    def _limpiar_volumen(self, cutoff: float) -> None:
+        """Borra del Volume los trabajos vencidos o borrados. Solo los que la base conoce:
+        si este servidor usa otra base, no toca lo de los demás."""
+        for job_id, mtime in almacen.listar():
+            if not re.fullmatch(r"[0-9a-f]{32}", job_id) or job_id in self.jobs or mtime >= cutoff:
+                continue
+            try:
+                with SessionLocal() as db:
+                    fila = repo_trabajos.obtener(db, job_id)
+                    vencido = fila is not None and not any(r.expira_en > ahora_utc() for r in fila.resultados)
+            except SQLAlchemyError:
+                log.exception("No se pudo revisar si %s sigue vigente", job_id)
+                continue
+            if vencido:
+                log.info("Borrando del Volume las pistas expiradas de %s", job_id)
+                almacen.borrar(job_id)
+
+
+def _ultimo_uso(carpeta: Path) -> float:
+    """La fecha más reciente de la carpeta o de lo que tiene dentro (bajar o convertir una pista cuenta como uso)."""
+    fechas = [carpeta.stat().st_mtime]
+    for p in carpeta.rglob("*"):
+        try:
+            fechas.append(p.stat().st_mtime)
+        except FileNotFoundError:
+            pass
+    return max(fechas)
