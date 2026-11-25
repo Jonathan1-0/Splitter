@@ -1,16 +1,19 @@
-"""Dónde se guardan las pistas terminadas de las cuentas.
+"""Dónde se guardan las pistas terminadas: un Volume de Modal (SPLITTER_VOLUMEN).
 
-El disco del servidor en Render se borra en cada deploy, reinicio o apagado por inactividad,
-así que las pistas se suben en FLAC a un Volume de Modal (SPLITTER_VOLUMEN). El disco queda
-como caché: si una pista no está, se baja del Volume la primera vez que alguien la pide.
-Con SPLITTER_VOLUMEN vacío (las pruebas) todo se queda en disco, como antes.
+Render gratis tiene muy poca CPU (convertir 10 s de audio a MP3 tarda ~19 s) y su disco se borra
+en cada deploy o reinicio. Por eso todo el trabajo con audio pasa en Modal:
+  - el contenedor de la GPU deja en el Volume cada pista en FLAC y su vista previa en MP3;
+  - la función `convertir` de Modal (solo CPU) hace las descargas en otros formatos y los ZIP;
+  - este servidor solo trae del Volume el archivo ya listo y lo guarda en disco como caché.
+Con SPLITTER_VOLUMEN vacío (el motor de prueba) todo se queda en el disco, como antes.
 
-En la base, ruta_archivo de una pista en el Volume es "modal:<volumen>/<trabajo>/<pista>.flac".
+Carpetas en el Volume: "<trabajo>/" para las cuentas e "invitados/<trabajo>/" para quien no
+inició sesión (no están en la base, así que se limpian aparte).
+En la base, ruta_archivo de una pista es "modal:<volumen>/<trabajo>/<pista>.flac".
 """
 from __future__ import annotations
 
 import logging
-import subprocess
 import threading
 import uuid
 from pathlib import Path
@@ -21,12 +24,13 @@ from . import config, media
 log = logging.getLogger("splitter.almacen")
 
 PREFIJO = "modal:"
+INVITADOS = "invitados"
 
 _volumen = None
-_volumen_lock = threading.Lock()
+_funciones: Dict[str, object] = {}
+_lock = threading.Lock()
 # Un candado por archivo: la vista previa y la descarga pueden pedir la misma pista a la vez
-_bajando: Dict[Path, threading.Lock] = {}
-_bajando_lock = threading.Lock()
+_trayendo: Dict[Path, threading.Lock] = {}
 
 
 def activo() -> bool:
@@ -36,7 +40,7 @@ def activo() -> bool:
 def _vol():
     """El Volume de Modal (se crea la primera vez)."""
     global _volumen
-    with _volumen_lock:
+    with _lock:
         if _volumen is None:
             import modal
 
@@ -44,104 +48,100 @@ def _vol():
         return _volumen
 
 
-def _clave(job_id: str, stem: str) -> str:
-    return f"{job_id}/{stem}.flac"
+def _funcion(nombre: str):
+    """Una función de la app de Modal (convertir, empaquetar)."""
+    with _lock:
+        if nombre not in _funciones:
+            import modal
+
+            _funciones[nombre] = modal.Function.from_name(config.MODAL_APP, nombre)
+        return _funciones[nombre]
 
 
-def es_remota(ruta: str) -> bool:
-    return ruta.startswith(PREFIJO)
+def carpeta(job_id: str, invitado: bool) -> str:
+    return f"{INVITADOS}/{job_id}" if invitado else job_id
 
 
-def _ffmpeg(src: Path, dst: Path, codec: List[str], fmt: str) -> None:
-    proc = subprocess.run(
-        ["ffmpeg", "-y", "-loglevel", "error", "-i", str(src), *codec, "-f", fmt, str(dst)],
-        capture_output=True, text=True, timeout=300,
-    )
-    if proc.returncode != 0:
-        raise RuntimeError(f"ffmpeg falló: {proc.stderr.strip()[:200]}")
+def ruta(carpeta_: str, stem: str) -> str:
+    """Lo que va en ruta_archivo."""
+    return f"{PREFIJO}{config.VOLUMEN}/{carpeta_}/{stem}.flac"
 
 
-def subir(job_id: str, stems: Dict[str, Path]) -> Dict[str, str]:
-    """Sube las pistas al Volume. Devuelve lo que va en ruta_archivo de cada una.
-    Si la subida falla, las pistas se quedan solo en disco (ruta local)."""
-    locales = {stem: str(ruta) for stem, ruta in stems.items()}
-    if not activo() or not stems:
-        return locales
-    flacs: List[Path] = []
-    try:
-        with _vol().batch_upload(force=True) as lote:
-            for stem, wav in stems.items():
-                flac = wav.with_name(f"{wav.stem}.{uuid.uuid4().hex}.subir.flac")
-                flacs.append(flac)
-                _ffmpeg(wav, flac, ["-c:a", "flac"], "flac")
-                lote.put_file(str(flac), _clave(job_id, stem))
-        return {stem: f"{PREFIJO}{config.VOLUMEN}/{_clave(job_id, stem)}" for stem in stems}
-    except Exception:
-        log.exception("No se pudieron subir las pistas de %s al Volume; se quedan en disco", job_id)
-        return locales
-    finally:
-        for flac in flacs:
-            flac.unlink(missing_ok=True)
+def es_remota(ruta_archivo: str) -> bool:
+    return ruta_archivo.startswith(PREFIJO)
 
 
-def asegurar(job_id: str, stem: str, destino: Path) -> bool:
-    """Deja la pista en `destino` (WAV), bajándola del Volume si no está en disco."""
+def traer(carpeta_: str, nombre: str, destino: Path) -> bool:
+    """Deja en `destino` el archivo `carpeta/nombre` del Volume. False si no está."""
     if destino.exists():
         return True
-    if not activo():
-        return False
-    with _bajando_lock:
-        candado = _bajando.setdefault(destino, threading.Lock())
+    with _lock:
+        candado = _trayendo.setdefault(destino, threading.Lock())
     with candado:
-        if destino.exists():  # otro hilo la bajó mientras esperábamos
+        if destino.exists():  # otro hilo lo trajo mientras esperábamos
             return True
         destino.parent.mkdir(parents=True, exist_ok=True)
-        flac = destino.with_name(f"{destino.stem}.{uuid.uuid4().hex}.bajar.flac")
         tmp = destino.with_name(f"{destino.name}.{uuid.uuid4().hex}.part")
         try:
-            with open(flac, "wb") as f:
-                _vol().read_file_into_fileobj(_clave(job_id, stem), f)
-            _ffmpeg(flac, tmp, ["-c:a", "pcm_s16le"], "wav")
+            with open(tmp, "wb") as f:
+                _vol().read_file_into_fileobj(f"{carpeta_}/{nombre}", f)
             media._publish(tmp, destino)
-            log.info("Pista %s de %s bajada del Volume", stem, job_id)
             return True
         except FileNotFoundError:
-            log.warning("La pista %s de %s no está en el Volume", stem, job_id)
-            return False
-        except Exception:
-            log.exception("No se pudo bajar la pista %s de %s del Volume", stem, job_id)
             return False
         finally:
-            flac.unlink(missing_ok=True)
             tmp.unlink(missing_ok=True)
-            with _bajando_lock:
-                _bajando.pop(destino, None)
+            with _lock:
+                _trayendo.pop(destino, None)
 
 
-def borrar(job_id: str) -> None:
-    """Borra las pistas del trabajo en el Volume (si no hay, no pasa nada)."""
+def convertir(carpeta_: str, stem: str, formato: str) -> None:
+    """Pide a Modal que deje en el Volume la pista en `formato` ("preview" = MP3 para escuchar)."""
+    try:
+        _funcion("convertir").remote(carpeta_, stem, formato)
+    except FileNotFoundError:
+        raise
+    except Exception as exc:
+        log.exception("Modal no pudo convertir %s/%s a %s", carpeta_, stem, formato)
+        raise RuntimeError("No se pudo preparar el archivo. Intenta de nuevo en un momento.") from exc
+
+
+def empaquetar(carpeta_: str, stems: List[str], formato: str, nombre_base: str) -> str:
+    """Pide a Modal el ZIP con las pistas; devuelve su nombre dentro de la carpeta."""
+    try:
+        return _funcion("empaquetar").remote(carpeta_, stems, formato, nombre_base)
+    except Exception as exc:
+        log.exception("Modal no pudo armar el ZIP de %s en %s", carpeta_, formato)
+        raise RuntimeError("No se pudo preparar el ZIP. Intenta de nuevo en un momento.") from exc
+
+
+def borrar(carpeta_: str) -> None:
+    """Borra la carpeta del trabajo en el Volume (si no hay, no pasa nada)."""
     if not activo():
         return
     try:
-        _vol().remove_file(job_id, recursive=True)
+        _vol().remove_file(carpeta_, recursive=True)
     except FileNotFoundError:
         pass
     except Exception:
-        log.exception("No se pudieron borrar las pistas de %s del Volume", job_id)
+        log.exception("No se pudo borrar %s del Volume", carpeta_)
 
 
-def listar() -> List[Tuple[str, float]]:
-    """Carpetas de trabajos en el Volume: (id, fecha de modificación en segundos)."""
+def listar(ruta_: str = "/") -> List[Tuple[str, float]]:
+    """Carpetas dentro de `ruta_` en el Volume: (nombre, fecha de modificación en segundos)."""
     if not activo():
         return []
     try:
-        return [(Path(e.path).name, float(e.mtime)) for e in _vol().listdir("/")]
-    except Exception:
-        log.exception("No se pudo listar el Volume")
+        return [(Path(e.path).name, float(e.mtime)) for e in _vol().listdir(ruta_)]
+    except Exception as exc:
+        # listdir de una carpeta que no existe lanza modal.exception.NotFoundError
+        if not isinstance(exc, FileNotFoundError) and type(exc).__name__ != "NotFoundError":
+            log.exception("No se pudo listar %s en el Volume", ruta_)
         return []
 
 
-def _reiniciar_para_pruebas(volumen: Optional[object] = None) -> None:
-    """Las pruebas ponen aquí un Volume falso."""
-    global _volumen
+def _reiniciar_para_pruebas(volumen: Optional[object] = None, funciones: Optional[Dict[str, object]] = None) -> None:
+    """Las pruebas ponen aquí un Volume y funciones falsas."""
+    global _volumen, _funciones
     _volumen = volumen
+    _funciones = dict(funciones or {})

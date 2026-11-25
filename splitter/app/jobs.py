@@ -63,6 +63,10 @@ class Job:
     def touch(self) -> None:
         self.version += 1
 
+    @property
+    def carpeta_volumen(self) -> str:
+        return almacen.carpeta(self.id, invitado=self.usuario_id is None)
+
 
 def _segundos(fecha) -> Optional[float]:
     """Fecha de la base a segundos."""
@@ -175,14 +179,34 @@ class JobManager:
                     break
             self._order.insert(lugar, job.id)
 
-    def archivo(self, job: Job, stem: str) -> Optional[Path]:
-        """La pista en disco; si Render borró la caché, se baja del Volume."""
-        path = job.stem_files.get(stem)
-        if path is None:
+    def archivo(self, job: Job, stem: str, fmt: str = "wav", preview: bool = False) -> Optional[Path]:
+        """La pista lista para mandar (vista previa en MP3 o en el formato pedido). None si no existe.
+        Con el Volume, la conversión la hace Modal y aquí solo se trae el archivo. Llamar en un hilo."""
+        if stem not in job.stem_files:
             return None
-        if not path.exists() and job.en_volumen:
-            almacen.asegurar(job.id, stem, path)
-        return path if path.exists() else None
+        if not job.en_volumen:
+            path = job.stem_files[stem]
+            return media.convert(path, fmt, preview=preview) if path.exists() else None
+        nombre = f"{stem}.preview.mp3" if preview else f"{stem}.{fmt}"
+        destino = job.out_dir / nombre
+        if almacen.traer(job.carpeta_volumen, nombre, destino):
+            return destino
+        try:
+            almacen.convertir(job.carpeta_volumen, stem, "preview" if preview else fmt)
+        except FileNotFoundError:  # la pista ya no está en el Volume
+            return None
+        return destino if almacen.traer(job.carpeta_volumen, nombre, destino) else None
+
+    def paquete(self, job: Job, fmt: str) -> Optional[Path]:
+        """El ZIP con todas las pistas que se pueden descargar. Llamar en un hilo."""
+        if not job.en_volumen:
+            if not all(p.exists() for p in job.stem_files.values()):
+                return None
+            return media.build_zip(job.stem_files, fmt, job.original_name, job.out_dir)
+        stems = [s for s in job.stem_files if s not in config.SOLO_ESCUCHA]
+        nombre = almacen.empaquetar(job.carpeta_volumen, stems, fmt, job.original_name)
+        destino = job.out_dir / nombre
+        return destino if almacen.traer(job.carpeta_volumen, nombre, destino) else None
 
     def get(self, job_id: str) -> Optional[Job]:
         """Busca en memoria y luego en la base."""
@@ -208,6 +232,8 @@ class JobManager:
                 self._order.remove(job_id)
         if job is not None and job.usuario_id is None:
             shutil.rmtree(config.DATA_DIR / job_id, ignore_errors=True)
+            if job.en_volumen:
+                almacen.borrar(job.carpeta_volumen)
             return True
         with SessionLocal() as db:
             fila = repo_trabajos.obtener(db, job_id)
@@ -215,7 +241,7 @@ class JobManager:
                 return False
             repo_trabajos.marcar_borrado(db, job_id, ahora_utc(), cancelado=activo)
         shutil.rmtree(config.DATA_DIR / job_id, ignore_errors=True)
-        almacen.borrar(job_id)
+        almacen.borrar(almacen.carpeta(job_id, invitado=False))
         return True
 
     def _run(self) -> None:
@@ -258,28 +284,22 @@ class JobManager:
                 self._guardar_estado(job)
 
         try:
-            # Pro y admin van a la GPU rápida
-            files = self.engine.separate(
-                job.input_path, job.out_dir, job.preset, on_progress, prioritario=job.prioridad == 0
-            )
+            if getattr(self.engine, "guarda_en_volumen", False):
+                # Modal separa, se queda con las pistas pedidas y las deja en el Volume (con su vista previa)
+                keep = self.engine.separate(
+                    job.input_path, job.out_dir, job.preset, on_progress, prioritario=job.prioridad == 0,
+                    carpeta=job.carpeta_volumen, wanted=job.wanted_stems,
+                )
+                job.en_volumen = True
+                job.rutas = {s: almacen.ruta(job.carpeta_volumen, s) for s in keep}
+            else:
+                # Pro y admin van a la GPU rápida
+                files = self.engine.separate(
+                    job.input_path, job.out_dir, job.preset, on_progress, prioritario=job.prioridad == 0
+                )
+                keep = media.pistas_pedidas(job.preset, files, job.wanted_stems, job.input_path, job.out_dir)
             job.gpu_seconds = gpu_seconds_del_hilo()
-            # Solo las pistas que pidió el usuario
-            keep = {s: p for s, p in files.items() if s in job.wanted_stems}
-            for s, p in files.items():
-                if s not in keep:
-                    p.unlink(missing_ok=True)
-            comparar = config.PRESETS[job.preset].get("pista_comparar")
-            if comparar and comparar["de"] in keep:
-                try:
-                    keep[comparar["stem"]] = media.restar(
-                        job.input_path, keep[comparar["de"]], job.out_dir / f"{comparar['stem']}.wav"
-                    )
-                except Exception:   # sin la pista de comparar el trabajo sigue sirviendo
-                    log.exception("No se pudo crear la pista %s de %s", comparar["stem"], job.id)
             job.stem_files = keep
-            if job.usuario_id is not None:  # sin cuenta no hay historial: se queda en disco
-                job.rutas = almacen.subir(job.id, keep)
-                job.en_volumen = any(almacen.es_remota(r) for r in job.rutas.values())
             job.expires_at = self._vencimiento(job)
             job.status, job.progress, job.message = DONE, 1.0, MENSAJES[DONE]
         except Exception as exc:
@@ -387,6 +407,8 @@ class JobManager:
             for job_id, job in list(self.jobs.items()):
                 if job.usuario_id is None and job.finished_at and job.finished_at < cutoff:
                     self.jobs.pop(job_id, None)
+                    if job.en_volumen:
+                        almacen.borrar(job.carpeta_volumen)
             for d in config.DATA_DIR.iterdir():
                 if d.is_dir() and re.fullmatch(r"[0-9a-f]{32}", d.name) and d.name not in self.jobs:
                     if _ultimo_uso(d) < cutoff and not self._disco_necesario(d.name):
@@ -410,8 +432,13 @@ class JobManager:
             return True  # ante la duda no se borra
 
     def _limpiar_volumen(self, cutoff: float) -> None:
-        """Borra del Volume los trabajos vencidos o borrados. Solo los que la base conoce:
-        si este servidor usa otra base, no toca lo de los demás."""
+        """Borra del Volume los trabajos vencidos o borrados. De las cuentas, solo los que la base
+        conoce: si este servidor usa otra base, no toca lo de los demás."""
+        # Invitados: duran JOB_TTL_MINUTES y no están en la base (sobran si el servidor se reinició)
+        for job_id, mtime in almacen.listar(almacen.INVITADOS):
+            if job_id not in self.jobs and mtime < cutoff:
+                log.info("Borrando del Volume el trabajo de invitado %s", job_id)
+                almacen.borrar(almacen.carpeta(job_id, invitado=True))
         for job_id, mtime in almacen.listar():
             if not re.fullmatch(r"[0-9a-f]{32}", job_id) or job_id in self.jobs or mtime >= cutoff:
                 continue
@@ -424,7 +451,7 @@ class JobManager:
                 continue
             if vencido:
                 log.info("Borrando del Volume las pistas expiradas de %s", job_id)
-                almacen.borrar(job_id)
+                almacen.borrar(almacen.carpeta(job_id, invitado=False))
 
 
 def _ultimo_uso(carpeta: Path) -> float:

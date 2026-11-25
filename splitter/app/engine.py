@@ -8,7 +8,7 @@ import threading
 import time
 import wave
 from pathlib import Path
-from typing import Callable, Dict, Optional
+from typing import Callable, Dict, List, Optional
 
 from . import config
 
@@ -286,6 +286,8 @@ class ModalEngine:
     SEPARATION_SHARE = 0.7  # el resto de la barra es la descarga
     parallel_jobs = config.PARALLEL_JOBS
     waits_for_gpu = True
+    # Con Volume, Modal deja las pistas allí y no las manda a este servidor
+    guarda_en_volumen = bool(config.VOLUMEN)
 
     def __init__(self, app_name: Optional[str] = None, app_pro: Optional[str] = None) -> None:
         import modal
@@ -301,7 +303,7 @@ class ModalEngine:
         gpu = self.app_name.rsplit("-", 1)[-1].upper() if self.app_name.startswith("splitter-gpu-") else "GPU"
         return {"engine": "modal", "cuda": True, "device": f"NVIDIA {gpu} (Modal: {self.app_name})"}
 
-    def _wait(self, call, progress, app_name: str, preset: str, on_progress: ProgressCb) -> dict:
+    def _wait(self, call, progress, app_name: str, preset: str, on_progress: ProgressCb, share: float) -> dict:
         """Espera el resultado. Si la GPU no llega a tiempo, cancela."""
         limit = config.MODAL_START_MINUTES * 60  # 0 = sin límite
         deadline = time.monotonic() + limit
@@ -313,7 +315,7 @@ class ModalEngine:
                 pass
             while (item := progress.get(block=False)) is not None:
                 started = True
-                on_progress(item["value"] * self.SEPARATION_SHARE)
+                on_progress(item["value"] * share)
             if not started and limit and time.monotonic() > deadline:
                 call.cancel()
                 log.error("Modal %s (%s): sin GPU tras %s min; llamada cancelada", app_name, preset,
@@ -321,9 +323,12 @@ class ModalEngine:
                 raise SeparationError("No hay GPU disponible en este momento. Intenta de nuevo en unos minutos.")
 
     def separate(
-        self, input_path: Path, out_dir: Path, preset: str, on_progress: ProgressCb, prioritario: bool = False
+        self, input_path: Path, out_dir: Path, preset: str, on_progress: ProgressCb, prioritario: bool = False,
+        carpeta: Optional[str] = None, wanted: Optional[List[str]] = None,
     ) -> Dict[str, Path]:
-        """prioritario: Pro y admin, que van a la GPU rápida (MODAL_APP_PRO)."""
+        """prioritario: Pro y admin, que van a la GPU rápida (MODAL_APP_PRO).
+        Con `carpeta`, Modal deja en esa carpeta del Volume las pistas pedidas (`wanted`) en FLAC y su
+        vista previa en MP3, y no las manda: lo que devuelve son solo los nombres (rutas que no existen aquí)."""
         import subprocess
 
         import modal
@@ -334,21 +339,27 @@ class ModalEngine:
         n_stems = len(config.PRESETS[preset]["stems"])
         audio = input_path.read_bytes()
         started = time.perf_counter()
+        extra = {"carpeta": carpeta, "wanted": wanted} if carpeta else {}
         try:
             with modal.Queue.ephemeral() as progress:
                 app_name, cls = self.app_name, self._cls
                 if prioritario and self._cls_pro is not None:
                     app_name, cls = self.app_pro, self._cls_pro
                 try:
-                    call = cls().separate.spawn(audio, input_path.name, preset, progress.object_id)
+                    call = cls().separate.spawn(audio, input_path.name, preset, progress.object_id, **extra)
                 except modal.exception.NotFoundError:
                     if cls is self._cls:
                         raise
                     log.warning("Modal %s no está desplegada; se usa %s", app_name, self.app_name)
                     app_name = self.app_name
-                    call = self._cls().separate.spawn(audio, input_path.name, preset, progress.object_id)
-                output = self._wait(call, progress, app_name, preset, on_progress)
-            for stem, data in output["stems"].items():
+                    call = self._cls().separate.spawn(audio, input_path.name, preset, progress.object_id, **extra)
+                # Sin descarga de pistas, la separación ocupa casi toda la barra
+                share = 0.95 if carpeta else self.SEPARATION_SHARE
+                output = self._wait(call, progress, app_name, preset, on_progress, share)
+            if carpeta:
+                result = {stem: out_dir / f"{stem}.flac" for stem in output["stems"]}
+                on_progress(1.0)
+            for stem, data in ({} if carpeta else output["stems"]).items():
                 flac = out_dir / f"{stem}.flac"
                 flac.write_bytes(data)
                 # Llegan en FLAC y se pasan a WAV
@@ -371,7 +382,7 @@ class ModalEngine:
         stats.update(
             wall_seconds=time.perf_counter() - started,
             bytes_sent=len(audio),
-            bytes_received=sum(len(d) for d in output["stems"].values()),
+            bytes_received=0 if carpeta else sum(len(d) for d in output["stems"].values()),
         )
         log.info("Modal %s (%s): %s", app_name, preset, stats)
         _local.gpu_seconds = stats.get("gpu_seconds")
