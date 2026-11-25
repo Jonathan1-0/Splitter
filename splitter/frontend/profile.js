@@ -126,6 +126,7 @@
             <input id="clave-confirmar" type="password" autocomplete="new-password" maxlength="72" aria-describedby="clave-error"></label>
         </div>
         <p id="clave-ayuda" class="profile-hint">Entre 8 y 72 caracteres.</p>
+        <button type="button" class="text-button text-button-accent profile-forgot" id="clave-olvide">¿Olvidaste tu contraseña?</button>
         <p id="clave-error" class="profile-message" role="alert" hidden></p>
       </form>
       <form class="profile-view" data-vista="editar" aria-labelledby="editar-titulo" novalidate hidden>
@@ -155,6 +156,7 @@
     dialogo.querySelector('[data-vista="editar"]').addEventListener('submit', (event) => { event.preventDefault(); guardarCampo(); });
     $('#editar-clave').addEventListener('click', abrirClave);
     $('#clave-cancelar').addEventListener('click', () => volverAPerfil());
+    $('#clave-olvide').addEventListener('click', olvideClave);
     $('#perfil-cerrar-todas').addEventListener('click', cerrarTodas);
     for (const red of Object.keys(RED)) $(`#boton-${red}`).addEventListener('click', () => botonRed(red));
     $('#perfil-borrar').addEventListener('click', () => window.avisar(
@@ -340,9 +342,30 @@
     $('#clave-usuario').value = window.getSesion()?.email || '';   // para que el gestor de contraseñas sepa de que cuenta es
     // Sin contraseña propia (entró con Google o Facebook): se crea sin pedir la "actual".
     $('#clave-actual-campo').hidden = sinClave();
+    $('#clave-olvide').hidden = sinClave();   // sin contraseña propia no hay nada que olvidar
     $('#clave-titulo').textContent = sinClave() ? 'Crear contraseña' : 'Contraseña';
     mostrarVista('clave');
     (sinClave() ? $('#clave-nueva') : $('#clave-actual')).focus();
+  }
+  // Olvidó la contraseña actual: se manda el mismo enlace de "¿Olvidaste tu contraseña?" del inicio de sesión al correo de la cuenta.
+  async function olvideClave() {
+    if (ocupado) return;
+    const error = $('#clave-error');
+    const correo = window.getSesion()?.email;
+    if (!correo) { aviso(error, 'No encontramos el correo de tu cuenta.'); return; }
+    ocupado = true;
+    const boton = $('#clave-olvide');
+    boton.disabled = true;
+    aviso(error, '');
+    try {
+      await window.recuperarPassword(correo);
+      aviso(error, `Te enviamos un enlace a ${correo} para crear una contraseña nueva. Revisa también tu carpeta de spam.`);
+    } catch (err) {
+      aviso(error, err.message);
+    } finally {
+      ocupado = false;
+      boton.disabled = false;
+    }
   }
   async function guardarClave() {
     if (ocupado) return;
