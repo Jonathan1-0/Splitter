@@ -31,7 +31,7 @@ os.environ.pop("SPLITTER_SENTRY_DSN", None)
 os.environ["SPLITTER_ADMIN_EMAIL"] = "admin@pruebas.com"
 os.environ["SPLITTER_ADMIN_PASSWORD"] = "admin-pruebas-1"
 # Mercado Pago: las pruebas nunca usan las credenciales de .env ni llaman a la red (ver el fixture mp)
-for _clave in ("MP_ACCESS_TOKEN", "MP_PUBLIC_KEY", "MP_WEBHOOK_SECRET", "MP_PAYER_EMAIL", "SPLITTER_PAGOS_ACTIVOS"):
+for _clave in ("MP_ACCESS_TOKEN", "MP_PUBLIC_KEY", "MP_WEBHOOK_SECRET", "SPLITTER_PAGOS_ACTIVOS"):
     os.environ[_clave] = ""
 
 from fastapi.testclient import TestClient  # noqa: E402

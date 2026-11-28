@@ -48,8 +48,6 @@ PAGOS_ACTIVOS = os.getenv("SPLITTER_PAGOS_ACTIVOS", "0") == "1"
 MP_ACCESS_TOKEN = os.getenv("MP_ACCESS_TOKEN", "").strip()  # secreto: solo en el servidor
 MP_PUBLIC_KEY = os.getenv("MP_PUBLIC_KEY", "").strip()  # pública: la usa el formulario de tarjeta
 MP_WEBHOOK_SECRET = os.getenv("MP_WEBHOOK_SECRET", "").strip()  # firma de los avisos de Mercado Pago
-# Solo para probar con credenciales de prueba: Mercado Pago exige el correo de su comprador de prueba
-MP_PAYER_EMAIL = os.getenv("MP_PAYER_EMAIL", "").strip()
 
 # Planes con "Mis audios" (cada uno ve lo que guarda su plan)
 PLANES_CON_HISTORIAL = {"gratis", "pro", "admin"}

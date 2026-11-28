@@ -74,7 +74,7 @@ def crear_suscripcion(correo: str, card_token_id: str, monto, razon: str, back_u
     """Crea la suscripción mensual. Con start_date a 1 minuto, Mercado Pago cobra el primer mes al crearla."""
     return _llamar("POST", "/preapproval", {
         "reason": razon,
-        "payer_email": config.MP_PAYER_EMAIL or correo,
+        "payer_email": correo,
         "card_token_id": card_token_id,
         "back_url": back_url,
         "status": "authorized",
