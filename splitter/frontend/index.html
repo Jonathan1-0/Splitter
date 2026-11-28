@@ -25,7 +25,7 @@
   <meta name="twitter:card" content="summary_large_image">
   <!-- Al recargar con un trabajo abierto se muestra su panel desde el primer pintado (sin pasar por el inicio); index.js lo llena y quita la clase. -->
   <script>try { var v = sessionStorage.getItem('splitter-vista'); if (sessionStorage.getItem('splitter-trabajo') && (v === 'results' || v === 'job') && !/#(restablecer|sesion|error|verificar|conectado)=|^#inicio$/.test(location.hash)) { var r = document.documentElement; r.classList.add('is-restoring', 'restore-in'); r.dataset.restore = v; if ('scrollRestoration' in history) history.scrollRestoration = 'manual'; } } catch (e) {}</script>
-  <link rel="stylesheet" href="styles.css?v=olvide1">
+  <link rel="stylesheet" href="styles.css?v=modoart4">
   <script src="account.js?v=avisar2" defer></script>
   <script src="ojo.js?v=ojo1" defer></script>
   <script src="profile.js?v=olvide1" defer></script>
@@ -35,6 +35,7 @@
   <script src="smoke.js?v=ligero1" defer></script>
   <script src="glass-gl.js?v=vidrio10" defer></script>
   <script src="wave.js" defer></script>
+  <script src="mode-art.js?v=modoart6" defer></script>
   <script src="glass.js?v=vidrio9" defer></script>
   <link rel="modulepreload" href="https://cdn.jsdelivr.net/npm/motion@14.9.0/+esm">
   <script type="module" src="entrance.js?v=logo4"></script>
@@ -118,21 +119,21 @@
         <div class="mode-grid">
           <label class="mode-card">
             <input type="radio" name="mode" value="vocals">
-            <img class="mode-art" src="bg/modo-voz.webp" width="495" height="275" alt="" aria-hidden="true" draggable="false">
+            <svg class="mode-art" id="art0" viewBox="-4 0 480 290" preserveAspectRatio="xMidYMid meet" aria-hidden="true" focusable="false"></svg>
             <span class="mode-name">Separar voz y música</span>
             <span class="mode-description">Una pista con la voz y otra con la música sin voz.</span>
             <span class="mode-caption">Voz + instrumental</span>
           </label>
           <label class="mode-card">
             <input type="radio" name="mode" value="instruments">
-            <img class="mode-art" src="bg/modo-instrumentos.webp" width="720" height="300" alt="" aria-hidden="true" draggable="false">
+            <svg class="mode-art" id="art1" viewBox="-4 0 480 290" preserveAspectRatio="xMidYMid meet" aria-hidden="true" focusable="false"></svg>
             <span class="mode-name">Separar instrumentos</span>
             <span class="mode-description">Voz, batería, bajo, guitarra, piano y el resto de instrumentos por separado.</span>
             <span class="mode-caption">Cada pista, por separado</span>
           </label>
           <label class="mode-card">
             <input type="radio" name="mode" value="clean">
-            <img class="mode-art" src="bg/modo-ruido.webp" width="685" height="215" alt="" aria-hidden="true" draggable="false">
+            <svg class="mode-art" id="art2" viewBox="-4 0 480 290" preserveAspectRatio="xMidYMid meet" aria-hidden="true" focusable="false"></svg>
             <span class="mode-name">Limpiar ruido</span>
             <span class="mode-description">Quita la música y el ruido de fondo y deja solo la voz.</span>
             <span class="mode-caption">Solo lo que importa</span>
