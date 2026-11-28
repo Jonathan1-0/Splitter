@@ -225,3 +225,39 @@ def test_csp_de_mercado_pago_sin_comodines(cliente):
     assert "https://secure-fields.mercadopago.com" in directivas["frame-src"]
     assert "https://api.mercadopago.com" in directivas["connect-src"]
     assert "'unsafe-inline'" not in directivas["script-src"]
+
+
+def _directivas(csp):
+    return {d.split(" ", 1)[0]: d.split(" ")[1:] for d in csp.split("; ")}
+
+
+def test_paginas_con_formulario_de_pago_usan_nonce_y_strict_dynamic(cliente):
+    """El script antifraude del SDK de MP se inyecta en línea y cambia en cada carga (no se puede permitir por
+    hash): en las páginas con el formulario corre por 'strict-dynamic' desde los scripts con nonce, sin 'unsafe-inline'."""
+    for ruta in ("/", "/planes.html"):
+        res = cliente.get(ruta)
+        csp = res.headers["Content-Security-Policy"]
+        scripts = _directivas(csp)["script-src"]
+        nonce = next(v for v in scripts if v.startswith("'nonce-"))[len("'nonce-"):-1]
+        assert "'strict-dynamic'" in scripts and "'unsafe-inline'" not in scripts
+        etiquetas = re.findall(r"<script\b[^>]*>", res.text, re.I)
+        assert etiquetas and all(f'nonce="{nonce}"' in e for e in etiquetas)
+        assert res.headers["Cache-Control"] == "no-store"
+        img = _directivas(csp)["img-src"]
+        assert "https://www.mercadolibre.com" in img and "https://www.mercadolivre.com" in img
+        assert "*" not in csp
+
+
+def test_el_nonce_cambia_en_cada_respuesta_y_no_hay_304(cliente):
+    a = cliente.get("/planes.html")
+    b = cliente.get("/planes.html", headers={"If-None-Match": a.headers.get("etag", '"x"')})
+    assert b.status_code == 200
+    assert a.headers["Content-Security-Policy"] != b.headers["Content-Security-Policy"]
+
+
+def test_las_demas_paginas_no_llevan_el_antifraude_ni_strict_dynamic(cliente):
+    res = cliente.get("/ayuda.html")
+    csp = res.headers["Content-Security-Policy"]
+    assert "'strict-dynamic'" not in csp and "nonce-" not in csp 
+    assert "https://www.mercadolibre.com" not in _directivas(csp)["img-src"]
+    assert "nonce=" not in res.text
