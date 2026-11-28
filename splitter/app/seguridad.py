@@ -18,6 +18,14 @@ from . import config
 _SCRIPT_EN_LINEA = re.compile(r"<script(?![^>]*\bsrc=)[^>]*>(.*?)</script>", re.S | re.I)
 
 
+# Formulario de tarjeta de Mercado Pago (Card Payment Brick): su script, su iframe y sus llamadas
+MP_SCRIPTS = "https://sdk.mercadopago.com https://*.mercadopago.com https://*.mercadolibre.com https://*.mlstatic.com"
+MP_ESTILOS = "https://*.mlstatic.com"
+MP_IMAGENES = "https://*.mercadopago.com https://*.mlstatic.com"
+MP_CONEXIONES = "https://*.mercadopago.com https://*.mercadolibre.com"
+MP_MARCOS = "https://*.mercadopago.com https://*.mercadolibre.com"
+
+
 def hashes_de_scripts(carpeta: Path) -> list:
     hashes = set()
     for html in carpeta.glob("*.html"):
@@ -30,13 +38,14 @@ def hashes_de_scripts(carpeta: Path) -> list:
 def politica(hashes: Iterable[str]) -> str:
     return "; ".join([
         "default-src 'self'",
-        f"script-src 'self' https://cdn.jsdelivr.net {' '.join(hashes)}".strip(),
+        f"script-src 'self' https://cdn.jsdelivr.net {MP_SCRIPTS} {' '.join(hashes)}".strip(),
         # El front pone estilos desde JS (style="..."): por eso 'unsafe-inline' solo en estilos
-        "style-src 'self' 'unsafe-inline' https://api.fontshare.com",
+        f"style-src 'self' 'unsafe-inline' https://api.fontshare.com {MP_ESTILOS}",
         "font-src 'self' https://cdn.fontshare.com",
-        "img-src 'self' data: blob:",
+        f"img-src 'self' data: blob: {MP_IMAGENES}",
         "media-src 'self' blob:",
-        "connect-src 'self' https://cdn.jsdelivr.net",
+        f"connect-src 'self' https://cdn.jsdelivr.net {MP_CONEXIONES}",
+        f"frame-src {MP_MARCOS}",
         "worker-src 'self' blob:",
         "object-src 'none'",
         "base-uri 'self'",

@@ -34,18 +34,39 @@ def crear_periodo_gratis(db: Session, usuario_id: int, plan_nombre: str = "grati
     return repo_suscripciones.crear_suscripcion(db, usuario_id, plan, inicio, fin_de_periodo(inicio))
 
 
+# Pro con cobro automático: si el cobro de la renovación aún no llega, se espera un día más
+GRACIA_RENOVACION = timedelta(days=1)
+
+
+def _cobra_mercadopago(suscripcion: Suscripcion) -> bool:
+    return (
+        suscripcion.plan.nombre == "pro"
+        and bool(suscripcion.mp_preapproval_id)
+        and suscripcion.mp_estado == "authorized"
+        and not suscripcion.cancelar_al_final
+    )
+
+
 def suscripcion_vigente(db: Session, usuario_id: int) -> Suscripcion:
     """Suscripción vigente; si ya venció, pasa a gratis."""
     suscripcion = repo_suscripciones.buscar_activa(db, usuario_id)
-    if suscripcion is not None and suscripcion.fin_periodo > ahora_utc():
-        return suscripcion
+    if suscripcion is not None:
+        hasta = suscripcion.fin_periodo + (GRACIA_RENOVACION if _cobra_mercadopago(suscripcion) else timedelta())
+        if hasta > ahora_utc():
+            return suscripcion
     siguiente = "gratis"
+    sin_cobro = None
     if suscripcion is not None:
         suscripcion.estado = "vencida"
         if suscripcion.plan.nombre == "admin":
             siguiente = "admin"
+        if _cobra_mercadopago(suscripcion):
+            sin_cobro = suscripcion.mp_preapproval_id
     nueva = crear_periodo_gratis(db, usuario_id, siguiente)
     db.commit()
+    if sin_cobro:
+        from .pagos import al_vencer_sin_cobro  # aquí: pagos importa este módulo
+        al_vencer_sin_cobro(usuario_id, sin_cobro)
     return nueva
 
 

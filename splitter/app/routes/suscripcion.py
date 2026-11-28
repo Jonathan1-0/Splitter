@@ -1,6 +1,9 @@
 """Rutas del plan: contratar pro, cancelar y consultar."""
-from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel
+from typing import Optional
+
+from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi.concurrency import run_in_threadpool
+from pydantic import BaseModel, Field
 
 from .. import config
 from ..database import SessionLocal
@@ -15,18 +18,51 @@ router = APIRouter(prefix="/suscripcion", tags=["suscripcion"])
 
 
 class DatosPago(BaseModel):
-    marca: str
-    ultimos4: str
+    """card_token_id lo genera el formulario de Mercado Pago en el navegador: la tarjeta nunca llega aquí."""
+    card_token_id: Optional[str] = Field(None, max_length=200)
+    payment_method_id: Optional[str] = Field(None, max_length=30)
+    marca: Optional[str] = Field(None, max_length=30)
+    ultimos4: Optional[str] = Field(None, max_length=4)
+    usar_guardada: bool = False
 
 
-@router.post("/pro", status_code=201)
+@router.post("/pro", status_code=202)
 def contratar_pro(datos: DatosPago, usuario: Usuario = Depends(usuario_actual)):
-    """Pasa al usuario al plan pro (pago simulado). Apagado salvo con SPLITTER_PAGOS_SIMULADOS=1."""
-    if not config.PAGOS_SIMULADOS:
+    """Empieza el cobro de Pro (queda "procesando"). Pro se activa al confirmarse el cobro: GET /suscripcion/confirmar."""
+    if not config.PAGOS_ACTIVOS:
         raise HTTPException(503, "Pro estará disponible muy pronto.")
     if not usuario.email_verificado:
         raise HTTPException(403, "Confirma tu correo antes de contratar Pro. Te podemos reenviar el enlace desde tu perfil.")
-    return pagos.contratar_pro(usuario.id, datos.marca, datos.ultimos4)
+    return pagos.contratar_pro(
+        usuario.id, usuario.email, datos.card_token_id, datos.payment_method_id,
+        datos.marca, datos.ultimos4, datos.usar_guardada,
+    )
+
+
+@router.get("/confirmar")
+def confirmar_pro(usuario: Usuario = Depends(usuario_actual)):
+    """Estado del cobro: "procesando", "activo" (ya es Pro), "rechazado" o "ninguno"."""
+    if not config.PAGOS_ACTIVOS:
+        raise HTTPException(503, "Pro estará disponible muy pronto.")
+    return pagos.confirmar_pro(usuario.id)
+
+
+@router.post("/webhook")
+async def webhook(request: Request):
+    """Avisos de Mercado Pago. Se verifica la firma y se vuelve a consultar el recurso; repetirlos no duplica nada."""
+    id_url = request.query_params.get("data.id") or ""
+    if not pagos.firma_valida(request.headers.get("x-signature", ""), request.headers.get("x-request-id", ""), id_url):
+        raise HTTPException(401, "Firma inválida.")
+    try:
+        cuerpo = await request.json()
+    except ValueError:
+        cuerpo = {}
+    cuerpo = cuerpo if isinstance(cuerpo, dict) else {}
+    tema = request.query_params.get("type") or request.query_params.get("topic") or cuerpo.get("type") or cuerpo.get("topic") or ""
+    # El id sale de la URL, que es lo que firma Mercado Pago (no del cuerpo)
+    if id_url:
+        await run_in_threadpool(pagos.procesar_aviso, str(tema), id_url)
+    return {"ok": True}
 
 
 @router.post("/cancelar")
@@ -63,7 +99,8 @@ def planes():
     with SessionLocal() as db:
         return {
             "dias_periodo": config.DIAS_PERIODO,
-            "pagos_activos": config.PAGOS_SIMULADOS,  # false: la página muestra Pro como "Próximamente"
+            "pagos_activos": config.PAGOS_ACTIVOS,  # false: la página muestra Pro como "Próximamente"
+            "mp_public_key": config.MP_PUBLIC_KEY,  # pública: el formulario de tarjeta la necesita
             "planes": [_plan_publico(p) for p in repo_suscripciones.listar_planes(db) if p.nombre != "admin"],
         }
 
@@ -74,6 +111,7 @@ def mi_plan(usuario: Usuario = Depends(usuario_actual)):
     with SessionLocal() as db:
         suscripcion = suscripcion_vigente(db, usuario.id)
         pro = repo_suscripciones.buscar_plan(db, "pro")
+        tarjeta = pagos.tarjeta_guardada(db, usuario.id)
         return {
             "nombre": usuario.nombre,
             "email": usuario.email,
@@ -88,6 +126,9 @@ def mi_plan(usuario: Usuario = Depends(usuario_actual)):
             "mejor_calidad": suscripcion.plan.mejor_calidad,
             "fin_periodo": f"{suscripcion.fin_periodo.isoformat()}Z",
             "cancelar_al_final": bool(suscripcion.cancelar_al_final),
+            "pausada": suscripcion.mp_estado == "paused",
+            # Tarjeta con la que ya pagó (para volver a Pro sin escribirla otra vez)
+            "tarjeta": {"marca": tarjeta.marca, "ultimos4": tarjeta.ultimos4} if tarjeta else None,
             "minutos_guardado": minutos_guardado(suscripcion.plan.nombre),
             "historial": suscripcion.plan.nombre in config.PLANES_CON_HISTORIAL,
             "trabajos_por_mes": limite_trabajos(suscripcion.plan),  # null = ilimitados
