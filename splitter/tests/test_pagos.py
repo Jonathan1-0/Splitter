@@ -337,3 +337,30 @@ def test_pro_con_cobro_pierde_la_gracia_al_pasar_el_dia(cliente, mp):
     viejo_id = _forzar(usuario_id, "pro", timedelta(days=1, hours=1), mp_preapproval_id="pre_x", mp_estado="authorized")
     with SessionLocal() as db:
         assert suscripcion_vigente(db, usuario_id).id != viejo_id
+
+
+# ---------- Modo de prueba: el pagador es el correo del formulario ----------
+def test_modo_prueba_usa_el_correo_del_formulario(cliente, mp, monkeypatch):
+    from app import config
+    monkeypatch.setattr(config, "MP_MODO_PRUEBA", True)
+    _, cab = _cuenta(cliente)
+    res = cliente.post("/suscripcion/pro", json={"card_token_id": "tok_buena", "payer_email": "test_user_123@testuser.com"}, headers=cab)
+    assert res.status_code == 202
+    assert mp.correos == ["test_user_123@testuser.com"]
+
+
+def test_modo_prueba_rechaza_correo_que_no_es_de_prueba(cliente, mp, monkeypatch):
+    from app import config
+    monkeypatch.setattr(config, "MP_MODO_PRUEBA", True)
+    _, cab = _cuenta(cliente)
+    for extra in ({"payer_email": "alguien@gmail.com"}, {"payer_email": ""}, {}):
+        res = cliente.post("/suscripcion/pro", json={"card_token_id": "tok_buena", **extra}, headers=cab)
+        assert res.status_code == 400 and "testuser.com" in res.json()["detail"]
+    assert mp.correos == []
+
+
+def test_sin_modo_prueba_se_ignora_el_correo_del_formulario(cliente, mp):
+    email, cab = _cuenta(cliente)
+    res = cliente.post("/suscripcion/pro", json={"card_token_id": "tok_buena", "payer_email": "otro@testuser.com"}, headers=cab)
+    assert res.status_code == 202
+    assert mp.correos == [email]

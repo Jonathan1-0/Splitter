@@ -98,12 +98,14 @@ class MercadoPagoFalso:
     def __init__(self):
         self.suscripciones = {}  # id -> {"status", "next_payment_date", "cobros", "token"}
         self.llamadas = []  # (nombre, id)
+        self.correos = []  # correo de pagador con el que se llamó a crear_suscripcion
         self.falla = {}  # nombre de función -> ErrorMP que debe lanzar
         self._n = 0
 
     # --- lo que llama la app (mismas firmas que services/mercadopago.py) ---
     def crear_suscripcion(self, correo, card_token_id, monto, razon, back_url):
         self._falla("crear_suscripcion")
+        self.correos.append(correo)
         if card_token_id == "tok_rechazada":
             raise self._error(400, "CC_VAL_433", "Credit card validation has failed")
         self._n += 1
