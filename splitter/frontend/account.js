@@ -273,7 +273,7 @@
 
   async function enviarTarjeta(datos, dialog) {
     try {
-      await api('/suscripcion/pro', { method: 'POST', body: { card_token_id: datos.token, payment_method_id: datos.payment_method_id } });
+      await api('/suscripcion/pro', { method: 'POST', body: { card_token_id: datos.token, payment_method_id: datos.payment_method_id, payer_email: datos.payer && datos.payer.email } });
     } catch (err) {
       errorPago(dialog, err.status === 402 ? 'Tu tarjeta fue rechazada. Prueba con otra.' : err.message);
       throw err;   // el formulario vuelve a quedar listo para probar otra tarjeta

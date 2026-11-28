@@ -23,6 +23,7 @@ class DatosPago(BaseModel):
     payment_method_id: Optional[str] = Field(None, max_length=30)
     marca: Optional[str] = Field(None, max_length=30)
     ultimos4: Optional[str] = Field(None, max_length=4)
+    payer_email: Optional[str] = Field(None, max_length=200)   # correo del formulario: solo cuenta en modo prueba
     usar_guardada: bool = False
 
 
@@ -33,8 +34,14 @@ def contratar_pro(datos: DatosPago, usuario: Usuario = Depends(usuario_actual)):
         raise HTTPException(503, "Pro estará disponible muy pronto.")
     if not usuario.email_verificado:
         raise HTTPException(403, "Confirma tu correo antes de contratar Pro. Te podemos reenviar el enlace desde tu perfil.")
+    correo_mp = usuario.email
+    if config.MP_MODO_PRUEBA and not datos.usar_guardada:
+        # Con credenciales de prueba, Mercado Pago exige un comprador de prueba. Solo cambia el correo que se le manda.
+        correo_mp = (datos.payer_email or "").strip()
+        if not correo_mp.lower().endswith("@testuser.com"):
+            raise HTTPException(400, "En modo de prueba escribe en el formulario el correo de un usuario de prueba de Mercado Pago (termina en @testuser.com).")
     return pagos.contratar_pro(
-        usuario.id, usuario.email, datos.card_token_id, datos.payment_method_id,
+        usuario.id, correo_mp, datos.card_token_id, datos.payment_method_id,
         datos.marca, datos.ultimos4, datos.usar_guardada,
     )
 
