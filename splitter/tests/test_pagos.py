@@ -286,3 +286,54 @@ def test_volver_con_tarjeta_nueva_si_no_se_puede_cambiar_crea_otra_suscripcion(c
 def test_usar_guardada_sin_tarjeta(cliente, mp):
     email, cab = _cuenta(cliente)
     assert cliente.post("/suscripcion/pro", json={"usar_guardada": True}, headers=cab).status_code == 400
+
+
+# ---------- El día de gracia es solo de Pro con cobro de Mercado Pago ----------
+def _forzar(usuario_id, plan, hace, **campos):
+    """Deja una suscripción activa de ese plan que terminó hace `hace`; devuelve su id."""
+    from app.models.tablas import Suscripcion
+    with SessionLocal() as db:
+        for vieja in db.scalars(select(Suscripcion).where(Suscripcion.usuario_id == usuario_id, Suscripcion.estado == "activa")):
+            vieja.estado = "cancelada"
+        db.flush()
+        nuevo = repo_suscripciones.crear_suscripcion(
+            db, usuario_id, repo_suscripciones.buscar_plan(db, plan),
+            ahora_utc() - hace - timedelta(days=30), ahora_utc() - hace,
+        )
+        for campo, valor in campos.items():
+            setattr(nuevo, campo, valor)
+        db.commit()
+        return nuevo.id
+
+
+@pytest.mark.parametrize("plan,campos,sigue", [
+    ("pro", {"mp_preapproval_id": "pre_x", "mp_estado": "authorized"}, True),    # cobra Mercado Pago: gracia de 1 día
+    ("pro", {"mp_preapproval_id": "pre_x", "mp_estado": "paused"}, False),       # pausada: sin gracia
+    ("pro", {"mp_preapproval_id": "pre_x", "mp_estado": "authorized", "cancelar_al_final": True}, False),  # cancelada
+    ("pro", {}, False),                                                          # Pro sin suscripción en Mercado Pago
+    ("gratis", {}, False),
+    ("admin", {}, False),
+])
+def test_dia_de_gracia_solo_para_pro_que_cobra_mercado_pago(cliente, mp, plan, campos, sigue):
+    from app.services.cuotas import suscripcion_vigente
+    mp.suscripciones["pre_x"] = {"status": "authorized", "token": "t", "cobros": [], "next_payment_date": mp._en_dias(30)}
+    email, cab = _cuenta(cliente)
+    with SessionLocal() as db:
+        usuario_id = repo_usuarios.buscar_por_email(db, email).id
+    viejo_id = _forzar(usuario_id, plan, timedelta(hours=2), **campos)  # terminó hace 2 horas
+    with SessionLocal() as db:
+        vigente = suscripcion_vigente(db, usuario_id)
+        assert (vigente.id == viejo_id) is sigue
+        assert vigente.plan.nombre == (plan if sigue or plan == "admin" else "gratis")  # admin vence a admin; el resto a gratis
+        assert sigue or vigente.fin_periodo > ahora_utc()  # en gracia, el fin ya pasó
+
+
+def test_pro_con_cobro_pierde_la_gracia_al_pasar_el_dia(cliente, mp):
+    from app.services.cuotas import suscripcion_vigente
+    mp.suscripciones["pre_x"] = {"status": "authorized", "token": "t", "cobros": [], "next_payment_date": mp._en_dias(30)}
+    email, cab = _cuenta(cliente)
+    with SessionLocal() as db:
+        usuario_id = repo_usuarios.buscar_por_email(db, email).id
+    viejo_id = _forzar(usuario_id, "pro", timedelta(days=1, hours=1), mp_preapproval_id="pre_x", mp_estado="authorized")
+    with SessionLocal() as db:
+        assert suscripcion_vigente(db, usuario_id).id != viejo_id
