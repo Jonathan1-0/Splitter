@@ -239,6 +239,7 @@
     if (!error) return;
     error.textContent = texto;
     error.hidden = false;
+    error.scrollIntoView({ block: 'nearest' });   // el formulario es alto: que el mensaje no quede fuera de vista
   }
 
   // Despues de mandar la tarjeta: el cobro tarda unos segundos en aparecer en Mercado Pago.
