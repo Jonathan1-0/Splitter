@@ -22,7 +22,7 @@ _SCRIPT_EN_LINEA = re.compile(r"<script(?![^>]*\bsrc=)[^>]*>(.*?)</script>", re.
 MP_SCRIPTS = "https://sdk.mercadopago.com https://*.mercadopago.com https://*.mercadolibre.com https://*.mlstatic.com"
 MP_ESTILOS = "https://*.mlstatic.com"
 MP_IMAGENES = "https://*.mercadopago.com https://*.mlstatic.com"
-MP_CONEXIONES = "https://*.mercadopago.com https://*.mercadolibre.com"
+MP_CONEXIONES = "https://*.mercadopago.com https://*.mercadolibre.com https://*.mlstatic.com"
 MP_MARCOS = "https://*.mercadopago.com https://*.mercadolibre.com"
 
 
