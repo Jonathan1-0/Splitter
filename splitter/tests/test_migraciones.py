@@ -44,7 +44,7 @@ def test_base_de_antes_de_alembic_se_actualiza():
         fila = c.execute(text("SELECT email, proveedor, email_verificado, totp_activo FROM usuarios")).one()
         version = c.execute(text("SELECT version_num FROM alembic_version")).scalar()
     assert tuple(fila) == ("viejo@example.com", "email", 0, 0)
-    assert version == "0007"
+    assert version == "0008"
 
 
 def test_con_las_columnas_de_perfil_ya_puestas():
@@ -153,3 +153,82 @@ def test_0007_se_puede_deshacer():
     with motor.connect() as c:
         assert c.execute(text("SELECT pistas_pedidas FROM trabajos")).scalar() == "drums,vocals"
     assert "trabajo_pistas" not in inspect(motor).get_table_names()
+
+
+def _base_0007_con_pago():
+    """Base en 0007 con un plan pro a 99 y un pago ya hecho."""
+    motor = _motor()
+    migrar(motor, "0007")
+    with motor.begin() as c:
+        c.execute(text("INSERT INTO usuarios (id, email, nombre, password_hash, estado, creado_en) VALUES (1, 'a@a.com', 'A', 'x', 'activo', '2026-01-01')"))
+        c.execute(text("INSERT INTO planes (id, nombre, precio_mensual, trabajos_por_mes, minutos_max_audio, mejor_calidad) VALUES (1, 'pro', 99, 0, 20, 1)"))
+        c.execute(text("INSERT INTO suscripciones (id, usuario_id, plan_id, estado, inicio_periodo, fin_periodo) VALUES (1, 1, 1, 'activa', '2026-01-01', '2026-02-01')"))
+        c.execute(text("INSERT INTO metodos_pago (id, usuario_id, marca, ultimos4, token_pasarela) VALUES (1, 1, 'Visa', '4242', 'tok_sim_x')"))
+        c.execute(text("INSERT INTO pagos (suscripcion_id, metodo_pago_id, monto, moneda, estado, id_transaccion, fecha) VALUES (1, 1, 99, 'MXN', 'pagado', 'txn_sim_1', '2026-01-01')"))
+    return motor
+
+
+def test_0008_mercado_pago():
+    motor = _base_0007_con_pago()
+    migrar(motor)
+    columnas = {c["name"] for c in inspect(motor).get_columns("suscripciones")}
+    assert {"mp_preapproval_id", "mp_estado", "intentos_fallidos"} <= columnas
+    assert "ix_suscripciones_mp_preapproval_id" in {i["name"] for i in inspect(motor).get_indexes("suscripciones")}
+    with motor.connect() as c:
+        assert float(c.execute(text("SELECT precio_mensual FROM planes WHERE nombre = 'pro'")).scalar()) == 89
+        assert c.execute(text("SELECT intentos_fallidos FROM suscripciones")).scalar() == 0  # lo que ya había queda en 0
+        assert c.execute(text("SELECT id_transaccion FROM pagos")).scalar() == "txn_sim_1"
+    # El id de cobro es único: un webhook repetido no puede duplicar el pago
+    with pytest.raises(IntegrityError), motor.begin() as c:
+        c.execute(text("INSERT INTO pagos (suscripcion_id, metodo_pago_id, monto, moneda, estado, id_transaccion, fecha) VALUES (1, 1, 89, 'MXN', 'pagado', 'txn_sim_1', '2026-02-01')"))
+
+
+def test_0008_se_puede_deshacer():
+    motor = _base_0007_con_pago()
+    migrar(motor)
+    ajustes = Config(str(config.BASE_DIR / "alembic.ini"))
+    ajustes.set_main_option("script_location", str(config.BASE_DIR / "migraciones"))
+    with motor.connect() as conexion:
+        conexion.exec_driver_sql("PRAGMA foreign_keys=OFF")  # igual que migrar()
+        conexion.commit()
+        with conexion.begin():
+            ajustes.attributes["conexion"] = conexion
+            command.downgrade(ajustes, "0007")
+    assert "mp_estado" not in {c["name"] for c in inspect(motor).get_columns("suscripciones")}
+    with motor.connect() as c:
+        assert float(c.execute(text("SELECT precio_mensual FROM planes WHERE nombre = 'pro'")).scalar()) == 99
+
+
+def _bajar_a_0007(motor):
+    ajustes = Config(str(config.BASE_DIR / "alembic.ini"))
+    ajustes.set_main_option("script_location", str(config.BASE_DIR / "migraciones"))
+    with motor.connect() as conexion:
+        conexion.exec_driver_sql("PRAGMA foreign_keys=OFF")  # igual que migrar()
+        conexion.commit()
+        with conexion.begin():
+            ajustes.attributes["conexion"] = conexion
+            command.downgrade(ajustes, "0007")
+
+
+def test_0008_sube_baja_y_vuelve_a_subir_sin_perder_datos():
+    motor = _base_0007_con_pago()
+    migrar(motor)
+    _bajar_a_0007(motor)
+    migrar(motor)  # otra vez a 0008
+    with motor.connect() as c:
+        assert c.execute(text("SELECT id_transaccion FROM pagos")).scalar() == "txn_sim_1"
+        assert c.execute(text("SELECT count(*) FROM usuarios")).scalar() == 1
+        assert c.execute(text("SELECT count(*) FROM suscripciones")).scalar() == 1
+        assert c.execute(text("SELECT count(*) FROM metodos_pago")).scalar() == 1
+        assert float(c.execute(text("SELECT precio_mensual FROM planes WHERE nombre = 'pro'")).scalar()) == 89
+
+
+def test_0008_con_pagos_de_id_repetido_no_falla():
+    motor = _base_0007_con_pago()
+    with motor.begin() as c:  # una base vieja sin restricción única: el mismo id dos veces
+        c.execute(text("INSERT INTO pagos (suscripcion_id, metodo_pago_id, monto, moneda, estado, id_transaccion, fecha) VALUES (1, 1, 99, 'MXN', 'pagado', 'txn_sim_1', '2026-02-01')"))
+        c.execute(text("INSERT INTO pagos (suscripcion_id, metodo_pago_id, monto, moneda, estado, id_transaccion, fecha) VALUES (1, 1, 99, 'MXN', 'pagado', 'txn_sim_1', '2026-03-01')"))
+    migrar(motor)
+    with motor.connect() as c:
+        ids = [f[0] for f in c.execute(text("SELECT id_transaccion FROM pagos ORDER BY id"))]
+    assert len(ids) == 3 and len(set(ids)) == 3 and ids[0] == "txn_sim_1"  # no se borró ninguno

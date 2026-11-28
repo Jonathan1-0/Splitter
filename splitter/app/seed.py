@@ -17,7 +17,7 @@ log = logging.getLogger("splitter.seed")
 # trabajos_por_mes: audios por periodo de 30 días. 0 = ilimitados.
 PLANES = [
     {"nombre": "gratis", "precio_mensual": 0, "trabajos_por_mes": 15, "minutos_max_audio": 5, "mejor_calidad": False},
-    {"nombre": "pro", "precio_mensual": 99, "trabajos_por_mes": 0, "minutos_max_audio": 20, "mejor_calidad": True},
+    {"nombre": "pro", "precio_mensual": 89, "trabajos_por_mes": 0, "minutos_max_audio": 20, "mejor_calidad": True},
     # Solo para la cuenta de administrador
     {"nombre": "admin", "precio_mensual": 0, "trabajos_por_mes": 0, "minutos_max_audio": 120, "mejor_calidad": True},
 ]

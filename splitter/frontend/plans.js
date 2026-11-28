@@ -13,6 +13,7 @@
 
   let planes = null;       // [{ nombre, precio_mensual, trabajos_por_mes, minutos_max_audio, mejor_calidad, minutos_guardado, historial, prioridad }]
   let diasPeriodo = 30;
+  let pagosActivos = false;   // GET /suscripcion/planes: false = Pro se muestra como "Próximamente"
 
   function guardado(minutos) {
     if (minutos >= 1440) return plural(Math.round(minutos / 1440), 'día', 'días');
@@ -70,7 +71,7 @@
       note.className = 'plan-note';
       note.textContent = id === 'pro' && planActual === 'pro' && sesion.cuenta?.fin_periodo
         ? `Se renueva el ${fecha(sesion.cuenta.fin_periodo)}`
-        : precio > 0 ? 'Disponible muy pronto' : '';
+        : precio > 0 && !pagosActivos ? 'Disponible muy pronto' : '';
       const list = document.createElement('ul');
       list.className = 'plan-features';
       for (const text of caracteristicas(plan)) {
@@ -90,9 +91,14 @@
         button.textContent = 'Tu plan actual';
         button.disabled = true;
       } else if (id === 'pro') {
-        // Los pagos todavia no estan abiertos
-        button.textContent = 'Próximamente';
-        button.disabled = true;
+        if (pagosActivos) {
+          button.textContent = 'Contratar Pro';
+          button.addEventListener('click', () => window.contratarPro());
+        } else {
+          // Los pagos todavia no estan abiertos
+          button.textContent = 'Próximamente';
+          button.disabled = true;
+        }
       } else {
         button.textContent = 'Volver a Gratis';
         button.addEventListener('click', () => window.cancelarPro());
@@ -110,6 +116,7 @@
       const data = await res.json();
       planes = data.planes;
       diasPeriodo = data.dias_periodo;
+      pagosActivos = !!data.pagos_activos;
     } catch {
       mensaje('No se pudieron cargar los planes. Recarga la página.');
       return;

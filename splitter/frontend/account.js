@@ -1,5 +1,5 @@
 // Sesion compartida por index.html y planes.html: estado unico conectado al backend, barra superior
-// (solo index), menu de perfil, muro de cuenta, plan Pro ("Proximamente" mientras no haya pagos), cancelacion y "Mis audios".
+// (solo index), menu de perfil, muro de cuenta, plan Pro (pago con Mercado Pago), cancelacion y "Mis audios".
 (() => {
   'use strict';
 
@@ -141,12 +141,215 @@
     if (!wall.open) wall.showModal();
   }
 
-  // ---------- Contratar Pro ----------
-  // Los pagos todavia no estan abiertos: Pro se muestra como "Proximamente".
-  function contratarPro() {
+  // ---------- Contratar Pro (Mercado Pago) ----------
+  // La tarjeta se escribe en el formulario de Mercado Pago (Card Payment Brick), que vive en un iframe:
+  // ni el numero ni el CVV pasan por nuestro servidor, solo un token de un solo uso.
+  //   POST /suscripcion/pro      { card_token_id, payment_method_id } o { usar_guardada: true } -> 202 "procesando"
+  //   GET  /suscripcion/confirmar cada 3 s (hasta 60 s) -> "activo" | "rechazado" | "procesando"
+  const SDK_MP = 'https://sdk.mercadopago.com/js/v2';
+  const ESPERA_COBRO_MS = 60000;
+  let sdkMp = null;
+  let pagoDialog = null;
+  let brickPago = null;
+
+  function cargarSdkMp() {
+    if (window.MercadoPago) return Promise.resolve();
+    if (!sdkMp) {
+      sdkMp = new Promise((resolve, reject) => {
+        const script = document.createElement('script');
+        script.src = SDK_MP;
+        script.async = true;
+        script.onload = resolve;
+        script.onerror = () => {
+          sdkMp = null;
+          script.remove();
+          reject(new Error('No se pudo cargar el formulario de pago. Revisa tu conexión e intenta de nuevo.'));
+        };
+        document.head.append(script);
+      });
+    }
+    return sdkMp;
+  }
+
+  // El Brick vive en un iframe y no se estiliza con CSS: se le pasan los colores reales de styles.css.
+  function estiloBrick() {
+    const css = (nombre, respaldo) => getComputedStyle(document.documentElement).getPropertyValue(nombre).trim() || respaldo;
+    const linea = css('--line', '#2C2C2E');
+    return {
+      theme: 'dark',
+      customVariables: {
+        formBackgroundColor: css('--bg-2', '#161617'),
+        inputBackgroundColor: css('--bg', '#0A0A0A'),
+        baseColor: css('--accent-fill', '#0071E3'),
+        baseColorFirstVariant: css('--accent-fill', '#0071E3'),
+        baseColorSecondVariant: css('--accent', '#2997FF'),
+        textPrimaryColor: css('--text', '#F5F5F7'),
+        textSecondaryColor: css('--text-2', '#A1A1A6'),
+        outlinePrimaryColor: linea,
+        outlineSecondaryColor: linea,
+        buttonTextColor: css('--text-on-accent', '#FEFEFE'),
+        errorColor: '#ff6b6b',
+        borderRadiusMedium: '12px',
+        borderRadiusFull: '999px',
+      },
+    };
+  }
+
+  function dialogoPago() {
+    if (!pagoDialog) {
+      pagoDialog = crearDialogo('wall-form');
+      pagoDialog.addEventListener('close', () => { try { brickPago?.unmount(); } catch { /* ya no estaba */ } brickPago = null; });
+    }
+    return pagoDialog;
+  }
+
+  // Ventana con un titulo, un texto y, si hace falta, un boton. El resto del contenido se descarta.
+  function estadoPago(dialog, titulo, texto, { boton = '', alPulsar = null } = {}) {
+    try { brickPago?.unmount(); } catch { /* ya no estaba */ }
+    brickPago = null;
+    const h2 = document.createElement('h2');
+    h2.textContent = titulo;
+    const p = document.createElement('p');
+    p.className = 'wall-note';
+    p.textContent = texto;
+    p.setAttribute('role', 'status');
+    dialog.replaceChildren(h2, p);
+    if (boton) {
+      const acciones = document.createElement('div');
+      acciones.className = 'wall-actions';
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'primary-button';
+      b.textContent = boton;
+      b.addEventListener('click', alPulsar);
+      acciones.append(b);
+      dialog.append(acciones);
+    }
+    const cerrar = document.createElement('button');
+    cerrar.type = 'button';
+    cerrar.className = 'wall-close';
+    cerrar.dataset.cerrar = '';
+    cerrar.textContent = boton ? 'Ahora no' : 'Cerrar';
+    dialog.append(cerrar);
+    if (!dialog.open) dialog.showModal();
+  }
+
+  function errorPago(dialog, texto) {
+    const error = dialog.querySelector('[role="alert"]');
+    if (!error) return;
+    error.textContent = texto;
+    error.hidden = false;
+    error.scrollIntoView({ block: 'nearest' });   // el formulario es alto: que el mensaje no quede fuera de vista
+  }
+
+  // Despues de mandar la tarjeta: el cobro tarda unos segundos en aparecer en Mercado Pago.
+  async function esperarCobro(dialog) {
+    estadoPago(dialog, 'Procesando tu pago…', 'No cierres esta ventana. Puede tardar unos segundos.');
+    const limite = Date.now() + ESPERA_COBRO_MS;
+    while (Date.now() < limite) {
+      await new Promise((resolve) => setTimeout(resolve, 3000));
+      let respuesta;
+      try { respuesta = await api('/suscripcion/confirmar'); } catch (err) {
+        if (err.status === 401) return;
+        continue;   // un fallo suelto de red no cancela la espera
+      }
+      if (respuesta.estado === 'activo') {
+        await refrescarCuenta();
+        dialog.close();
+        avisarProActivo(respuesta.fin_periodo);
+        return;
+      }
+      if (respuesta.estado === 'rechazado') {
+        estadoPago(dialog, 'Pago rechazado', 'Tu tarjeta fue rechazada. Prueba con otra.', {
+          boton: 'Probar con otra tarjeta',
+          alPulsar: () => contratarPro(),
+        });
+        return;
+      }
+    }
+    await refrescarCuenta();
+    estadoPago(dialog, 'Tu pago se está procesando', 'Todavía no recibimos la confirmación del banco. Pro se activará solo en unos minutos; puedes cerrar esta ventana.');
+  }
+
+  async function enviarTarjeta(datos, dialog) {
+    try {
+      await api('/suscripcion/pro', { method: 'POST', body: { card_token_id: datos.token, payment_method_id: datos.payment_method_id } });
+    } catch (err) {
+      errorPago(dialog, err.status === 402 ? 'Tu tarjeta fue rechazada. Prueba con otra.' : err.message);
+      throw err;   // el formulario vuelve a quedar listo para probar otra tarjeta
+    }
+    setTimeout(() => esperarCobro(dialog), 0);   // despues de que el formulario cierre su envio
+  }
+
+  function abrirTarjeta(llave, precio) {
+    const dialog = dialogoPago();
+    dialog.innerHTML = `<h2>Contratar Pro</h2>
+      <p class="wall-note" id="pago-resumen"></p>
+      <div id="pago-brick"></div>
+      <p class="wall-note" id="pago-aviso">Tu banco puede pedirte confirmación. Mercado Pago puede hacer un cargo mínimo de validación que se devuelve.</p>
+      <p class="login-message" role="alert" hidden></p>
+      <button type="button" class="wall-close" data-cerrar>Ahora no</button>`;
+    dialog.querySelector('#pago-resumen').textContent = `$${Number(precio)} MXN al mes. Se cobra hoy y se renueva el mismo día de cada mes. Cancelas cuando quieras.`;
+    if (!dialog.open) dialog.showModal();
+    cargarSdkMp().then(async () => {
+      const mp = new window.MercadoPago(llave, { locale: 'es-MX' });
+      brickPago = await mp.bricks().create('cardPayment', 'pago-brick', {
+        initialization: { amount: Number(precio) },
+        customization: { visual: { style: estiloBrick() }, paymentMethods: { maxInstallments: 1 } },
+        callbacks: {
+          onReady: () => {},
+          onSubmit: (datos) => enviarTarjeta(datos, dialog),
+          onError: () => errorPago(dialog, 'No se pudo mostrar el formulario de pago. Recarga la página e intenta de nuevo.'),
+        },
+      });
+    }).catch((err) => errorPago(dialog, err.message));
+  }
+
+  // Quien ya pago antes (y volvio a Gratis) ve su tarjeta guardada: usarla o agregar otra.
+  function abrirTarjetaGuardada(llave, precio, tarjeta) {
+    const dialog = dialogoPago();
+    dialog.innerHTML = `<h2>Volver a Pro</h2>
+      <p class="wall-note"></p>
+      <p class="login-message" role="alert" hidden></p>
+      <div class="wall-actions">
+        <button type="button" class="primary-button" data-pago="guardada"></button>
+        <button type="button" class="secondary-button" data-pago="otra">Agregar otra tarjeta</button>
+      </div>
+      <button type="button" class="wall-close" data-cerrar>Ahora no</button>`;
+    dialog.querySelector('.wall-note').textContent = `$${Number(precio)} MXN al mes. Se cobra hoy y se renueva el mismo día de cada mes.`;
+    const usar = dialog.querySelector('[data-pago="guardada"]');
+    usar.textContent = `Usar tarjeta •••• ${tarjeta.ultimos4} (${tarjeta.marca})`;
+    usar.addEventListener('click', async () => {
+      usar.disabled = true;
+      try {
+        await api('/suscripcion/pro', { method: 'POST', body: { usar_guardada: true } });
+        esperarCobro(dialog);
+      } catch (err) {
+        errorPago(dialog, err.message);
+        usar.disabled = false;
+      }
+    });
+    dialog.querySelector('[data-pago="otra"]').addEventListener('click', () => abrirTarjeta(llave, precio));
+    if (!dialog.open) dialog.showModal();
+  }
+
+  async function contratarPro() {
     if (!sesion) { pedirCuenta('Para contratar Pro necesitas una cuenta. Crea una o inicia sesión y vuelve aquí.'); return; }
     if (sesion.plan === 'pro' || sesion.plan === 'admin') return;
-    avisar('Pro llega muy pronto', 'Estamos preparando los pagos. Mientras tanto tienes 15 audios gratis cada 30 días.');
+    if (sesion.cuenta && sesion.cuenta.email_verificado === false) {
+      avisar('Confirma tu correo', 'Confirma tu correo antes de contratar Pro. Te podemos reenviar el enlace desde tu perfil.');
+      return;
+    }
+    let info;
+    try { info = await api('/suscripcion/planes'); } catch (err) { avisar('No se pudo abrir el pago', err.message); return; }
+    const pro = info.planes.find((p) => p.nombre === 'pro');
+    if (!info.pagos_activos || !info.mp_public_key || !pro) {
+      avisar('Pro todavía no está disponible', 'Los pagos aún no están abiertos. Vuelve a intentarlo más adelante.');
+      return;
+    }
+    const tarjeta = (await refrescarCuenta())?.cuenta?.tarjeta || sesion?.cuenta?.tarjeta;
+    if (tarjeta) abrirTarjetaGuardada(info.mp_public_key, pro.precio_mensual, tarjeta);
+    else abrirTarjeta(info.mp_public_key, pro.precio_mensual);
   }
 
   function avisarProActivo(fin) {

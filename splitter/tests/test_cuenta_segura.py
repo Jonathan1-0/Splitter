@@ -1,5 +1,5 @@
 """Cancelar Pro al final del periodo, verificación en dos pasos, conectar Google y limpieza."""
-from .conftest import registrar
+from .conftest import hacer_pro, registrar
 import re
 import time
 import uuid
@@ -49,10 +49,11 @@ def _confirmar_correo(cliente, buzon):
 
 
 # ---------- Cancelar Pro ----------
-def test_cancelar_pro_sigue_hasta_el_fin_del_periodo(cliente, buzon):
+def test_cancelar_pro_sigue_hasta_el_fin_del_periodo(cliente, buzon, mp):
     _, cab = _cuenta(cliente)
     _confirmar_correo(cliente, buzon)
-    fin = cliente.post("/suscripcion/pro", json={"marca": "Visa", "ultimos4": "4242"}, headers=cab).json()["fin_periodo"]
+    hacer_pro(cliente, cab, mp)
+    fin = cliente.get("/suscripcion", headers=cab).json()["fin_periodo"]
 
     res = cliente.post("/suscripcion/cancelar", headers=cab)
     assert res.status_code == 200 and res.json()["cancelar_al_final"] is True
@@ -65,10 +66,10 @@ def test_cancelar_pro_sigue_hasta_el_fin_del_periodo(cliente, buzon):
     assert cliente.post("/suscripcion/reanudar", headers=cab).status_code == 409
 
 
-def test_pro_cancelado_pasa_a_gratis_al_vencer(cliente, buzon):
+def test_pro_cancelado_pasa_a_gratis_al_vencer(cliente, buzon, mp):
     email, cab = _cuenta(cliente)
     _confirmar_correo(cliente, buzon)
-    cliente.post("/suscripcion/pro", json={"marca": "Visa", "ultimos4": "4242"}, headers=cab)
+    hacer_pro(cliente, cab, mp)
     cliente.post("/suscripcion/cancelar", headers=cab)
     with SessionLocal() as db:
         from app.repositories import suscripciones as repo_suscripciones
@@ -249,7 +250,7 @@ def test_planes_publicos(cliente):
     assert planes["pro"]["trabajos_por_mes"] is None and planes["pro"]["trabajos_ilimitados"] is True
 
 
-def test_gratis_se_detiene_en_15_y_pro_no(cliente, buzon, monkeypatch):
+def test_gratis_se_detiene_en_15_y_pro_no(cliente, buzon, monkeypatch, mp):
     from app.services import cuotas
     email, cab = _cuenta(cliente)
     with SessionLocal() as db:
@@ -265,7 +266,7 @@ def test_gratis_se_detiene_en_15_y_pro_no(cliente, buzon, monkeypatch):
     assert limite.value.status_code == 429
 
     _confirmar_correo(cliente, buzon)
-    cliente.post("/suscripcion/pro", json={"marca": "Visa", "ultimos4": "4242"}, headers=cab)
+    hacer_pro(cliente, cab, mp)
     cuenta = cliente.get("/suscripcion", headers=cab).json()
     assert cuenta["plan"] == "pro" and cuenta["trabajos_ilimitados"] is True and cuenta["trabajos_por_mes"] is None
     cuotas.verificar_cantidad(usuario_id, "4stem")  # no lanza: ilimitados
