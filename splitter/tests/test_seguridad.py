@@ -214,3 +214,14 @@ def test_sin_pagos_activos_nadie_activa_pro(cliente, monkeypatch):
     res = cliente.post("/suscripcion/pro", json={"card_token_id": "tok_buena"}, headers=cab)
     assert res.status_code == 503
     assert cliente.get("/suscripcion/planes").json()["pagos_activos"] is False
+
+
+def test_csp_de_mercado_pago_sin_comodines(cliente):
+    """El formulario de tarjeta solo tiene permitidos los hosts exactos que usa, nunca un comodín."""
+    csp = cliente.get("/").headers["Content-Security-Policy"]
+    assert "*" not in csp and "mercadolibre.com *" not in csp
+    directivas = {d.split(" ", 1)[0]: d.split(" ")[1:] for d in csp.split("; ")}
+    assert "https://sdk.mercadopago.com" in directivas["script-src"]
+    assert "https://secure-fields.mercadopago.com" in directivas["frame-src"]
+    assert "https://api.mercadopago.com" in directivas["connect-src"]
+    assert "'unsafe-inline'" not in directivas["script-src"]

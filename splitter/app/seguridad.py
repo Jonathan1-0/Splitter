@@ -18,12 +18,14 @@ from . import config
 _SCRIPT_EN_LINEA = re.compile(r"<script(?![^>]*\bsrc=)[^>]*>(.*?)</script>", re.S | re.I)
 
 
-# Formulario de tarjeta de Mercado Pago (Card Payment Brick): su script, su iframe y sus llamadas
-MP_SCRIPTS = "https://sdk.mercadopago.com https://*.mercadopago.com https://*.mercadolibre.com https://*.mlstatic.com"
-MP_ESTILOS = "https://*.mlstatic.com"
-MP_IMAGENES = "https://*.mercadopago.com https://*.mlstatic.com"
-MP_CONEXIONES = "https://*.mercadopago.com https://*.mercadolibre.com https://*.mlstatic.com"
-MP_MARCOS = "https://*.mercadopago.com https://*.mercadolibre.com"
+# Formulario de tarjeta de Mercado Pago (Card Payment Brick). Solo los hosts exactos que usa, sin comodines
+# (se midieron abriendo /planes.html con la consola: ver tests/test_seguridad.py).
+MP_SCRIPTS = "https://sdk.mercadopago.com https://http2.mlstatic.com"
+MP_CONEXIONES = (
+    "https://api.mercadopago.com https://api.mercadolibre.com "
+    "https://secure-fields.mercadopago.com https://http2.mlstatic.com"
+)
+MP_MARCOS = "https://secure-fields.mercadopago.com"
 
 
 def hashes_de_scripts(carpeta: Path) -> list:
@@ -40,12 +42,12 @@ def politica(hashes: Iterable[str]) -> str:
         "default-src 'self'",
         f"script-src 'self' https://cdn.jsdelivr.net {MP_SCRIPTS} {' '.join(hashes)}".strip(),
         # El front pone estilos desde JS (style="..."): por eso 'unsafe-inline' solo en estilos
-        f"style-src 'self' 'unsafe-inline' https://api.fontshare.com {MP_ESTILOS}",
+        "style-src 'self' 'unsafe-inline' https://api.fontshare.com",
         "font-src 'self' https://cdn.fontshare.com",
-        f"img-src 'self' data: blob: {MP_IMAGENES}",
+        "img-src 'self' data: blob:",
         "media-src 'self' blob:",
         f"connect-src 'self' https://cdn.jsdelivr.net {MP_CONEXIONES}",
-        f"frame-src {MP_MARCOS}",
+        f"frame-src 'self' {MP_MARCOS}",
         "worker-src 'self' blob:",
         "object-src 'none'",
         "base-uri 'self'",
