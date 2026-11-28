@@ -14,6 +14,7 @@ from sqlalchemy import (
     Numeric,
     String,
     Text,
+    UniqueConstraint,
     false,
     true,
 )
@@ -97,6 +98,11 @@ class Suscripcion(Base):
     cancelar_al_final = Column(Boolean, nullable=False, default=False, server_default=false())
     inicio_periodo = Column(DateTime, nullable=False)
     fin_periodo = Column(DateTime, nullable=False)
+    # Suscripción de Mercado Pago que la cobra (solo Pro), su estado allá (authorized | paused | cancelled)
+    # y cuántos cobros seguidos le han rechazado (0, 1; al segundo pasa a gratis)
+    mp_preapproval_id = Column(String(64), index=True)
+    mp_estado = Column(String(20))
+    intentos_fallidos = Column(Integer, nullable=False, default=0, server_default="0")
 
     plan = relationship("Plan")
 
@@ -108,7 +114,9 @@ class MetodoPago(Base):
     usuario_id = Column(Integer, ForeignKey("usuarios.id"), nullable=False)
     marca = Column(String(30), nullable=False)
     ultimos4 = Column(String(4), nullable=False)
-    token_pasarela = Column(String(64), nullable=False)  # simulado
+    # El id de la suscripción de Mercado Pago (preapproval) que cobra con esta tarjeta.
+    # Solo se guardan marca y últimos 4 dígitos; la tarjeta completa nunca toca nuestro servidor.
+    token_pasarela = Column(String(64), nullable=False)
 
 
 class Pago(Base):
@@ -116,6 +124,7 @@ class Pago(Base):
     __table_args__ = (
         CheckConstraint(_en("estado", "pagado", "fallido"), name="ck_pagos_estado"),
         CheckConstraint("monto >= 0", name="ck_pagos_monto"),
+        UniqueConstraint("id_transaccion", name="uq_pagos_id_transaccion"),  # el webhook no duplica cobros
     )
 
     id = Column(Integer, primary_key=True)
@@ -124,7 +133,8 @@ class Pago(Base):
     monto = Column(Numeric(10, 2), nullable=False)
     moneda = Column(String(3), nullable=False, default="MXN")
     estado = Column(String(20), nullable=False)  # pagado | fallido
-    id_transaccion = Column(String(64), nullable=False)  # simulado
+    # Id del cobro en Mercado Pago (o rechazo_<cobro>_<intento> si fue rechazado); único
+    id_transaccion = Column(String(64), nullable=False)
     fecha = Column(DateTime, nullable=False, default=ahora_utc)
 
 
