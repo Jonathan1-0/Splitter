@@ -1,3 +1,6 @@
+# ATENCIÓN: esta migración corre SOLA al arrancar el servidor (seed.preparar_base -> migrar) y modifica la
+# base de producción (Aiven): agrega columnas a suscripciones, vuelve único pagos.id_transaccion y cambia
+# el precio del plan pro. Haz un RESPALDO de la base antes de desplegar esta versión.
 """Pagos con Mercado Pago: datos de la suscripción de cobro y cobros únicos.
 
 - suscripciones: mp_preapproval_id (índice), mp_estado e intentos_fallidos.
@@ -19,7 +22,21 @@ depends_on = None
 NOMBRES = {"fk": "fk_%(table_name)s_%(column_0_name)s"}
 
 
+def _desduplicar_transacciones() -> None:
+    """Una base vieja podría tener dos pagos con el mismo id_transaccion; con la restricción única la
+    migración fallaría. Al repetido se le agrega el id de su fila (se conserva el primero, no se borra nada)."""
+    bind = op.get_bind()
+    vistos = set()
+    for id_pago, transaccion in bind.execute(sa.text("SELECT id, id_transaccion FROM pagos ORDER BY id")).all():
+        if transaccion in vistos:
+            nuevo = f"{transaccion[:50]}_dup{id_pago}"
+            bind.execute(sa.text("UPDATE pagos SET id_transaccion = :nuevo WHERE id = :id"), {"nuevo": nuevo, "id": id_pago})
+        else:
+            vistos.add(transaccion)
+
+
 def upgrade() -> None:
+    _desduplicar_transacciones()
     with op.batch_alter_table("suscripciones", naming_convention=NOMBRES) as lote:
         lote.add_column(sa.Column("mp_preapproval_id", sa.String(64)))
         lote.add_column(sa.Column("mp_estado", sa.String(20)))

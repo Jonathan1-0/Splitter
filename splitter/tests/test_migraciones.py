@@ -197,3 +197,38 @@ def test_0008_se_puede_deshacer():
     assert "mp_estado" not in {c["name"] for c in inspect(motor).get_columns("suscripciones")}
     with motor.connect() as c:
         assert float(c.execute(text("SELECT precio_mensual FROM planes WHERE nombre = 'pro'")).scalar()) == 99
+
+
+def _bajar_a_0007(motor):
+    ajustes = Config(str(config.BASE_DIR / "alembic.ini"))
+    ajustes.set_main_option("script_location", str(config.BASE_DIR / "migraciones"))
+    with motor.connect() as conexion:
+        conexion.exec_driver_sql("PRAGMA foreign_keys=OFF")  # igual que migrar()
+        conexion.commit()
+        with conexion.begin():
+            ajustes.attributes["conexion"] = conexion
+            command.downgrade(ajustes, "0007")
+
+
+def test_0008_sube_baja_y_vuelve_a_subir_sin_perder_datos():
+    motor = _base_0007_con_pago()
+    migrar(motor)
+    _bajar_a_0007(motor)
+    migrar(motor)  # otra vez a 0008
+    with motor.connect() as c:
+        assert c.execute(text("SELECT id_transaccion FROM pagos")).scalar() == "txn_sim_1"
+        assert c.execute(text("SELECT count(*) FROM usuarios")).scalar() == 1
+        assert c.execute(text("SELECT count(*) FROM suscripciones")).scalar() == 1
+        assert c.execute(text("SELECT count(*) FROM metodos_pago")).scalar() == 1
+        assert float(c.execute(text("SELECT precio_mensual FROM planes WHERE nombre = 'pro'")).scalar()) == 89
+
+
+def test_0008_con_pagos_de_id_repetido_no_falla():
+    motor = _base_0007_con_pago()
+    with motor.begin() as c:  # una base vieja sin restricción única: el mismo id dos veces
+        c.execute(text("INSERT INTO pagos (suscripcion_id, metodo_pago_id, monto, moneda, estado, id_transaccion, fecha) VALUES (1, 1, 99, 'MXN', 'pagado', 'txn_sim_1', '2026-02-01')"))
+        c.execute(text("INSERT INTO pagos (suscripcion_id, metodo_pago_id, monto, moneda, estado, id_transaccion, fecha) VALUES (1, 1, 99, 'MXN', 'pagado', 'txn_sim_1', '2026-03-01')"))
+    migrar(motor)
+    with motor.connect() as c:
+        ids = [f[0] for f in c.execute(text("SELECT id_transaccion FROM pagos ORDER BY id"))]
+    assert len(ids) == 3 and len(set(ids)) == 3 and ids[0] == "txn_sim_1"  # no se borró ninguno
