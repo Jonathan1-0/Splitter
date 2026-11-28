@@ -124,11 +124,10 @@ def test_reenviar_confirmacion_a_cuentas_de_antes(cliente, buzon):
     assert cliente.get("/suscripcion", headers=cab).json()["email_verificado"] is True
 
 
-def test_pro_pide_correo_confirmado(cliente):
+def test_pro_pide_correo_confirmado(cliente, mp):
     email, cab = _cuenta(cliente)
     _sin_confirmar(email)
-    datos = {"marca": "Visa", "ultimos4": "4242"}
-    assert cliente.post("/suscripcion/pro", json=datos, headers=cab).status_code == 403
+    assert cliente.post("/suscripcion/pro", json={"card_token_id": "tok_buena"}, headers=cab).status_code == 403
 
 
 # ---------- Sesiones y cuenta ----------
@@ -208,10 +207,10 @@ def test_las_pruebas_nunca_mandan_correos_reales():
     assert config.SMTP_USER == ""
 
 
-def test_sin_pagos_simulados_nadie_activa_pro(cliente, monkeypatch):
+def test_sin_pagos_activos_nadie_activa_pro(cliente, monkeypatch):
     from app import config
-    monkeypatch.setattr(config, "PAGOS_SIMULADOS", False)
+    monkeypatch.setattr(config, "PAGOS_ACTIVOS", False)
     email, cab = _cuenta(cliente)
-    res = cliente.post("/suscripcion/pro", json={"marca": "Visa", "ultimos4": "4242"}, headers=cab)
+    res = cliente.post("/suscripcion/pro", json={"card_token_id": "tok_buena"}, headers=cab)
     assert res.status_code == 503
     assert cliente.get("/suscripcion/planes").json()["pagos_activos"] is False
