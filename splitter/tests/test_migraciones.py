@@ -44,7 +44,7 @@ def test_base_de_antes_de_alembic_se_actualiza():
         fila = c.execute(text("SELECT email, proveedor, email_verificado, totp_activo FROM usuarios")).one()
         version = c.execute(text("SELECT version_num FROM alembic_version")).scalar()
     assert tuple(fila) == ("viejo@example.com", "email", 0, 0)
-    assert version == "0008"
+    assert version == "0009"
 
 
 def test_con_las_columnas_de_perfil_ya_puestas():
@@ -170,7 +170,7 @@ def _base_0007_con_pago():
 
 def test_0008_mercado_pago():
     motor = _base_0007_con_pago()
-    migrar(motor)
+    migrar(motor, "0008")
     columnas = {c["name"] for c in inspect(motor).get_columns("suscripciones")}
     assert {"mp_preapproval_id", "mp_estado", "intentos_fallidos"} <= columnas
     assert "ix_suscripciones_mp_preapproval_id" in {i["name"] for i in inspect(motor).get_indexes("suscripciones")}
@@ -232,3 +232,59 @@ def test_0008_con_pagos_de_id_repetido_no_falla():
     with motor.connect() as c:
         ids = [f[0] for f in c.execute(text("SELECT id_transaccion FROM pagos ORDER BY id"))]
     assert len(ids) == 3 and len(set(ids)) == 3 and ids[0] == "txn_sim_1"  # no se borró ninguno
+
+
+def _base_0008_con_datos():
+    """Base en 0008 con datos de pago en claro y trabajos: uno borrado, uno cancelado, uno vigente y uno vencido."""
+    motor = _base_0007_con_pago()
+    migrar(motor, "0008")
+    with motor.begin() as c:
+        c.execute(text("UPDATE suscripciones SET mp_preapproval_id = 'pre_123', fin_periodo = '2099-01-01'"))
+        for id_t, estado, error, terminado in (
+            ("borrado", "completado", None, "2026-01-01 10:00:00"),
+            ("cancelado", "error", "Cancelado por el usuario", "2026-01-01 10:00:00"),
+            ("vigente", "completado", None, "2026-01-01 10:00:00"),
+            ("vencido", "completado", None, "2026-01-01 10:00:00"),
+        ):
+            c.execute(text("INSERT INTO trabajos (id, usuario_id, nombre_original, tamano_bytes, preset, estado, progreso, mensaje_error, creado_en, terminado_en) "
+                           "VALUES (:id, 1, 'a.mp3', 1, '2stem', :e, 100, :m, '2026-01-01 09:59:00', :t)"), {"id": id_t, "e": estado, "m": error, "t": terminado})
+        # Pro guarda 7 días: borrado a los 10 minutos, vigente y vencido con su semana completa
+        for id_t, expira in (("borrado", "2026-01-01 10:10:00"), ("vigente", "2026-01-08 10:00:00"), ("vencido", "2026-01-08 10:00:00")):
+            c.execute(text("INSERT INTO resultados (trabajo_id, stem, ruta_archivo, expira_en) VALUES (:t, 'vocals', 'x', :e)"), {"t": id_t, "e": expira})
+    return motor
+
+
+def test_0009_cifra_los_datos_de_pago_y_marca_los_borrados():
+    from app import cifrado
+
+    motor = _base_0008_con_datos()
+    migrar(motor)
+    with motor.connect() as c:
+        token, ultimos4, huella = c.execute(text("SELECT token_pasarela, ultimos4, token_hash FROM metodos_pago")).one()
+        pre = c.execute(text("SELECT mp_preapproval_id FROM suscripciones")).scalar()
+        borrados = {f[0] for f in c.execute(text("SELECT id FROM trabajos WHERE borrado_en IS NOT NULL"))}
+    # En la base no queda nada en claro, y se descifra con la llave
+    assert "tok_sim_x" not in token and "4242" not in ultimos4 and "pre_123" not in pre
+    assert cifrado.descifrar(token) == "tok_sim_x" and cifrado.descifrar(ultimos4) == "4242" and cifrado.descifrar(pre) == "pre_123"
+    assert huella == cifrado.huella("tok_sim_x")
+    assert borrados == {"borrado", "cancelado"}
+
+
+def test_0009_se_puede_deshacer_y_rehacer():
+    motor = _base_0008_con_datos()
+    migrar(motor)
+    ajustes = Config(str(config.BASE_DIR / "alembic.ini"))
+    ajustes.set_main_option("script_location", str(config.BASE_DIR / "migraciones"))
+    with motor.connect() as conexion:
+        conexion.exec_driver_sql("PRAGMA foreign_keys=OFF")
+        conexion.commit()
+        with conexion.begin():
+            ajustes.attributes["conexion"] = conexion
+            command.downgrade(ajustes, "0008")
+    with motor.connect() as c:
+        assert tuple(c.execute(text("SELECT token_pasarela, ultimos4 FROM metodos_pago")).one()) == ("tok_sim_x", "4242")
+        assert c.execute(text("SELECT mp_preapproval_id FROM suscripciones")).scalar() == "pre_123"
+    assert "borrado_en" not in {c["name"] for c in inspect(motor).get_columns("trabajos")}
+    migrar(motor)
+    with motor.connect() as c:
+        assert c.execute(text("SELECT count(*) FROM metodos_pago WHERE token_hash IS NOT NULL")).scalar() == 1

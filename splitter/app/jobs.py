@@ -74,7 +74,9 @@ def _segundos(fecha) -> Optional[float]:
 
 
 def _job_desde_fila(fila: Trabajo) -> Optional[Job]:
-    """Arma un Job desde la base. None si sus archivos ya expiraron."""
+    """Arma un Job desde la base. None si sus archivos ya expiraron o el usuario lo borró."""
+    if fila.borrado_en is not None:
+        return None
     status = ESTADOS_JOB[fila.estado]
     ahora = ahora_utc()
     vigentes = [r for r in fila.resultados if r.expira_en > ahora]

@@ -211,6 +211,15 @@ class RealEngine:
                 result[stem] = path
         return result
 
+    def precargar(self, preset: str) -> None:
+        """Carga en la GPU los modelos de ese preset (para que el primer audio no espere a cargarlos)."""
+        import tempfile
+
+        spec = config.PRESETS[preset]
+        destino = Path(tempfile.mkdtemp())
+        for paso in spec.get("steps") or [spec]:
+            self._separator(paso["model"], destino, paso.get("autocast", False), paso.get("demucs"))
+
     def separate(self, input_path: Path, out_dir: Path, preset: str, on_progress: ProgressCb) -> Dict[str, Path]:
         spec = config.PRESETS[preset]
         out_dir.mkdir(parents=True, exist_ok=True)
@@ -303,24 +312,79 @@ class ModalEngine:
         gpu = self.app_name.rsplit("-", 1)[-1].upper() if self.app_name.startswith("splitter-gpu-") else "GPU"
         return {"engine": "modal", "cuda": True, "device": f"NVIDIA {gpu} (Modal: {self.app_name})"}
 
-    def _wait(self, call, progress, app_name: str, preset: str, on_progress: ProgressCb, share: float) -> dict:
-        """Espera el resultado. Si la GPU no llega a tiempo, cancela."""
+    def _wait(
+        self, call, progress, app_name: str, preset: str, on_progress: ProgressCb, share: float,
+        respaldo: Optional[Callable[[], tuple]] = None,
+    ) -> tuple:
+        """Espera el resultado y devuelve (resultado, app que lo hizo). Si la GPU no llega a tiempo, cancela.
+
+        `respaldo` (solo Pro): si la GPU no ha empezado tras MODAL_RESPALDO_SEGUNDOS, se llama y lanza el mismo
+        trabajo en otra GPU; devuelve (llamada, cola, app). Gana la primera que empieza y la otra se cancela,
+        así Pro nunca espera de más a que arranque su GPU (sin dejar ninguna encendida)."""
         limit = config.MODAL_START_MINUTES * 60  # 0 = sin límite
-        deadline = time.monotonic() + limit
-        started = False
+        inicio = time.monotonic()
+        deadline = inicio + limit
+        espera_respaldo = config.MODAL_RESPALDO_SEGUNDOS
+        candidatas = [(call, progress, app_name)]
+        ganadora = None
         while True:
-            try:
-                return call.get(timeout=1)
-            except TimeoutError:
-                pass
-            while (item := progress.get(block=False)) is not None:
-                started = True
-                on_progress(item["value"] * share)
-            if not started and limit and time.monotonic() > deadline:
-                call.cancel()
+            if ganadora is None and respaldo is not None and espera_respaldo and time.monotonic() - inicio > espera_respaldo:
+                lanzar, respaldo = respaldo, None
+                try:
+                    candidatas.append(lanzar())
+                    log.warning("Modal %s (%s): sin GPU tras %ss; se lanza también en %s",
+                                app_name, preset, espera_respaldo, candidatas[-1][2])
+                except Exception:
+                    log.exception("No se pudo lanzar el respaldo de %s", app_name)
+            for candidata in list(candidatas if ganadora is None else [ganadora]):
+                c_call, c_cola, c_app = candidata
+                try:
+                    resultado = c_call.get(timeout=1 if len(candidatas) == 1 or ganadora else 0.5)
+                    self._cancelar_otras(candidatas, candidata)
+                    return resultado, c_app
+                except TimeoutError:
+                    pass
+                except Exception:
+                    # Falló antes de empezar y queda otra que puede hacerlo: se sigue con esa
+                    if ganadora is None and len(candidatas) > 1:
+                        log.exception("Modal %s (%s) falló; se sigue con la otra GPU", c_app, preset)
+                        candidatas.remove(candidata)
+                        continue
+                    self._cancelar_otras(candidatas, candidata)
+                    raise
+                while (item := c_cola.get(block=False)) is not None:
+                    if ganadora is None:
+                        ganadora = candidata
+                        if len(candidatas) > 1:
+                            log.info("Modal %s (%s) empezó primero; se cancela la otra", c_app, preset)
+                        self._cancelar_otras(candidatas, candidata)
+                    on_progress(item["value"] * share)
+                if ganadora is not None:
+                    break
+            if ganadora is None and limit and time.monotonic() > deadline:
+                self._cancelar_otras(candidatas, None)
                 log.error("Modal %s (%s): sin GPU tras %s min; llamada cancelada", app_name, preset,
                           config.MODAL_START_MINUTES)
                 raise SeparationError("No hay GPU disponible en este momento. Intenta de nuevo en unos minutos.")
+
+    @staticmethod
+    def _cancelar_otras(candidatas: list, ganadora) -> None:
+        for candidata in candidatas:
+            if candidata is not ganadora:
+                try:
+                    candidata[0].cancel()
+                except Exception:
+                    log.warning("No se pudo cancelar la llamada de %s", candidata[2])
+
+    def calentar(self, preset: str) -> None:
+        """Pro eligió un archivo: enciende su GPU y carga el modelo mientras el audio sube.
+        Si nadie la usa, Modal la apaga a los 2 minutos (scaledown_window): nada se queda encendido."""
+        if self._cls_pro is None:
+            return
+        try:
+            self._cls_pro().calentar.spawn(preset)
+        except Exception:
+            log.warning("No se pudo calentar %s", self.app_pro, exc_info=True)
 
     def separate(
         self, input_path: Path, out_dir: Path, preset: str, on_progress: ProgressCb, prioritario: bool = False,
@@ -341,7 +405,7 @@ class ModalEngine:
         started = time.perf_counter()
         extra = {"carpeta": carpeta, "wanted": wanted} if carpeta else {}
         try:
-            with modal.Queue.ephemeral() as progress:
+            with modal.Queue.ephemeral() as progress, modal.Queue.ephemeral() as progress_respaldo:
                 app_name, cls = self.app_name, self._cls
                 if prioritario and self._cls_pro is not None:
                     app_name, cls = self.app_pro, self._cls_pro
@@ -351,11 +415,17 @@ class ModalEngine:
                     if cls is self._cls:
                         raise
                     log.warning("Modal %s no está desplegada; se usa %s", app_name, self.app_name)
-                    app_name = self.app_name
+                    app_name, cls = self.app_name, self._cls
                     call = self._cls().separate.spawn(audio, input_path.name, preset, progress.object_id, **extra)
+
+                respaldo = None
+                if cls is not self._cls:
+                    def respaldo():
+                        otra = self._cls().separate.spawn(audio, input_path.name, preset, progress_respaldo.object_id, **extra)
+                        return otra, progress_respaldo, self.app_name
                 # Sin descarga de pistas, la separación ocupa casi toda la barra
                 share = 0.95 if carpeta else self.SEPARATION_SHARE
-                output = self._wait(call, progress, app_name, preset, on_progress, share)
+                output, app_name = self._wait(call, progress, app_name, preset, on_progress, share, respaldo)
             if carpeta:
                 result = {stem: out_dir / f"{stem}.flac" for stem in output["stems"]}
                 on_progress(1.0)

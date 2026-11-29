@@ -19,7 +19,8 @@ if GPU not in SUPPORTED_GPUS:
 
 APP_NAME = f"splitter-gpu-{GPU.lower()}"
 # Si no hay una libre, usa la siguiente
-GPU_OPTIONS = {"L40S": ["L40S", "L4"], "L4": ["L4", "T4"]}.get(GPU, [GPU])
+# Pro (L40S): si no hay una libre, A100 (igual de rápida) y luego L4, para no esperar a que se libere una sola.
+GPU_OPTIONS = {"L40S": ["L40S", "A100", "L4"], "L4": ["L4", "T4"]}.get(GPU, [GPU])
 # GPUs a la vez. Igual que SPLITTER_PARALLEL_JOBS
 MAX_CONTAINERS = int(os.environ.get("SPLITTER_MAX_CONTAINERS", "3"))
 MODEL_DIR = "/models"
@@ -71,6 +72,15 @@ class Separator:
         from app.engine import RealEngine
 
         self.engine = RealEngine()
+
+    @modal.method()
+    def calentar(self, preset: str) -> None:
+        """Lo llama el servidor cuando un usuario Pro elige un archivo: el contenedor arranca y carga el modelo
+        mientras el audio sube. Sin trabajo se apaga a los 2 minutos (scaledown_window), como siempre."""
+        from app import config
+
+        if preset in config.PRESETS:
+            self.engine.precargar(preset)
 
     @modal.method()
     def device_info(self) -> dict:

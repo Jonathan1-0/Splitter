@@ -18,7 +18,7 @@ os.environ["SPLITTER_DATA_DIR"] = str(_TMP / "data")
 os.environ["DATABASE_URL"] = os.getenv("SPLITTER_TEST_DATABASE_URL") or f"sqlite:///{_TMP / 'pruebas.db'}"
 os.environ["DB_SSL_CA"] = ""  # vacía, no borrada: si no, load_dotenv la toma de .env
 # Las pruebas crean muchas cuentas desde la misma IP; los límites se prueban aparte
-for _limite in ("LOGIN_POR_IP", "LOGIN_FALLOS_POR_CUENTA", "REGISTROS_POR_IP", "CORREOS_POR_CUENTA"):
+for _limite in ("LOGIN_POR_IP", "LOGIN_FALLOS_POR_CUENTA", "REGISTROS_POR_IP", "CORREOS_POR_CUENTA", "PAGOS_POR_CUENTA"):
     os.environ[f"SPLITTER_{_limite}"] = "100000"
 # Vacía (no borrada): si se borra, load_dotenv la vuelve a tomar de .env y las pruebas mandarían correos reales
 os.environ["SPLITTER_SMTP_USER"] = ""
@@ -33,6 +33,9 @@ os.environ["SPLITTER_ADMIN_PASSWORD"] = "admin-pruebas-1"
 # Mercado Pago: las pruebas nunca usan las credenciales de .env ni llaman a la red (ver el fixture mp)
 for _clave in ("MP_ACCESS_TOKEN", "MP_PUBLIC_KEY", "MP_WEBHOOK_SECRET", "SPLITTER_PAGOS_ACTIVOS"):
     os.environ[_clave] = ""
+
+# Llave de prueba para cifrar los datos de pago (no la de producción)
+os.environ["SPLITTER_CLAVE_PAGOS"] = "c3BsaXR0ZXItcHJ1ZWJhcy1sbGF2ZS1kZS0zMi1ieXQ="
 
 from fastapi.testclient import TestClient  # noqa: E402
 

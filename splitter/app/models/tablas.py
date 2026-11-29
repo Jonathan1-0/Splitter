@@ -20,6 +20,7 @@ from sqlalchemy import (
 )
 from sqlalchemy.orm import relationship
 
+from ..cifrado import Cifrado
 from ..database import Base, ahora_utc
 
 
@@ -100,7 +101,8 @@ class Suscripcion(Base):
     fin_periodo = Column(DateTime, nullable=False)
     # Suscripción de Mercado Pago que la cobra (solo Pro), su estado allá (authorized | paused | cancelled)
     # y cuántos cobros seguidos le han rechazado (0, 1; al segundo pasa a gratis)
-    mp_preapproval_id = Column(String(64), index=True)
+    # Cifrado en la base (app/cifrado.py)
+    mp_preapproval_id = Column(Cifrado(255))
     mp_estado = Column(String(20))
     intentos_fallidos = Column(Integer, nullable=False, default=0, server_default="0")
 
@@ -113,10 +115,12 @@ class MetodoPago(Base):
     id = Column(Integer, primary_key=True)
     usuario_id = Column(Integer, ForeignKey("usuarios.id"), nullable=False)
     marca = Column(String(30), nullable=False)
-    ultimos4 = Column(String(4), nullable=False)
-    # El id de la suscripción de Mercado Pago (preapproval) que cobra con esta tarjeta.
+    ultimos4 = Column(Cifrado(255), nullable=False)  # cifrado en la base
+    # El id de la suscripción de Mercado Pago (preapproval) que cobra con esta tarjeta, cifrado.
     # Solo se guardan marca y últimos 4 dígitos; la tarjeta completa nunca toca nuestro servidor.
-    token_pasarela = Column(String(64), nullable=False)
+    token_pasarela = Column(Cifrado(255), nullable=False)
+    # Huella (HMAC) de token_pasarela, para buscar por él sin descifrar: cifrado.huella()
+    token_hash = Column(String(64), index=True)
 
 
 class Pago(Base):
@@ -160,6 +164,8 @@ class Trabajo(Base):
     mensaje_error = Column(String(500))
     creado_en = Column(DateTime, nullable=False, default=ahora_utc)
     terminado_en = Column(DateTime)
+    # El usuario lo borró: ya no sale en "Mis audios" (la fila sigue contando para el límite del plan)
+    borrado_en = Column(DateTime)
 
     resultados = relationship("Resultado", passive_deletes=True)
     # Las pistas que pidió el usuario, una fila por pista (antes era el texto "vocals,drums")

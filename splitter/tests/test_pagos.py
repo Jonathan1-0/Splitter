@@ -364,3 +364,47 @@ def test_sin_modo_prueba_se_ignora_el_correo_del_formulario(cliente, mp):
     res = cliente.post("/suscripcion/pro", json={"card_token_id": "tok_buena", "payer_email": "otro@testuser.com"}, headers=cab)
     assert res.status_code == 202
     assert mp.correos == [email]
+
+
+# ---------- Datos de pago cifrados ----------
+def test_datos_de_pago_cifrados_en_la_base(cliente, mp):
+    from sqlalchemy import text
+
+    from app import cifrado
+
+    email, cab = _cuenta(cliente)
+    id_ = hacer_pro(cliente, cab, mp)
+    with SessionLocal() as db:
+        usuario = repo_usuarios.buscar_por_email(db, email)
+        token, ultimos4, huella = db.execute(text(
+            "SELECT token_pasarela, ultimos4, token_hash FROM metodos_pago WHERE usuario_id = :u"), {"u": usuario.id}).one()
+        pre = db.execute(text("SELECT mp_preapproval_id FROM suscripciones WHERE usuario_id = :u AND estado = 'activa'"),
+                         {"u": usuario.id}).scalar()
+    # Lo guardado en la base no se lee sin la llave...
+    assert id_ not in token and id_ not in pre and not ultimos4.isdigit()
+    assert cifrado.es_cifrado(token) and cifrado.es_cifrado(ultimos4) and cifrado.es_cifrado(pre)
+    assert huella == cifrado.huella(id_) and huella != id_
+    # ...y la app lo lee en claro
+    assert cliente.get("/suscripcion", headers=cab).json()["tarjeta"]["ultimos4"] == "0366"
+    # El webhook encuentra la suscripción por la huella
+    assert _aviso(cliente, id_).status_code == 200
+
+
+def test_datos_viejos_sin_cifrar_se_siguen_leyendo():
+    from app import cifrado
+
+    assert cifrado.descifrar("pre_viejo") == "pre_viejo"
+    assert cifrado.descifrar(cifrado.cifrar("pre_nuevo")) == "pre_nuevo"
+    assert cifrado.cifrar(cifrado.cifrar("x")) != "x" and cifrado.descifrar(cifrado.cifrar(cifrado.cifrar("x"))) == "x"
+
+
+def test_demasiados_intentos_de_pago(cliente, mp, monkeypatch):
+    from app.ratelimit import RateLimiter
+    from app.routes import suscripcion
+
+    monkeypatch.setattr(suscripcion, "_intentos_de_pago", RateLimiter(2, 15 * 60))
+    _, cab = _cuenta(cliente)
+    for _ in range(2):
+        assert cliente.post("/suscripcion/pro", json={"card_token_id": "tok_rechazada"}, headers=cab).status_code == 402
+    res = cliente.post("/suscripcion/pro", json={"card_token_id": "tok_buena"}, headers=cab)
+    assert res.status_code == 429 and "intentos" in res.json()["detail"]

@@ -298,3 +298,20 @@ def test_seed_actualiza_planes_existentes(cliente):
         pro = repo_suscripciones.buscar_plan(db, "pro")
         esperado = next(p for p in PLANES if p["nombre"] == "pro")
         assert pro.precio_mensual == esperado["precio_mensual"]
+
+
+def test_audio_borrado_ya_no_sale_en_mis_audios(cliente, audio_wav):
+    _, cab = _cuenta(cliente)
+    ids = []
+    for _ in range(2):
+        r = cliente.post("/api/jobs", files={"file": ("a.wav", audio_wav, "audio/wav")}, data={"preset": "2stem"}, headers=cab)
+        ids.append(r.json()["id"])
+    for job_id in ids:
+        assert _esperar(cliente, job_id, cab)["status"] == "done"
+    usados = cliente.get("/suscripcion", headers=cab).json()["trabajos_usados"]
+
+    assert cliente.delete(f"/api/jobs/{ids[0]}", headers=cab).status_code == 204
+    assert [t["id"] for t in cliente.get("/trabajos", headers=cab).json()] == [ids[1]]
+    # No se puede volver a abrir, y sigue contando para el límite del plan
+    assert cliente.get(f"/api/jobs/{ids[0]}", headers=cab).status_code == 404
+    assert cliente.get("/suscripcion", headers=cab).json()["trabajos_usados"] == usados

@@ -7,6 +7,7 @@ from pydantic import BaseModel, Field
 
 from .. import config
 from ..database import SessionLocal
+from ..ratelimit import RateLimiter
 from ..dependencies import usuario_actual
 from ..models.tablas import Usuario
 from ..repositories import suscripciones as repo_suscripciones
@@ -15,6 +16,7 @@ from ..services import pagos, perfil
 from ..services.cuotas import PLANES_PRIORITARIOS, limite_trabajos, minutos_guardado, suscripcion_vigente
 
 router = APIRouter(prefix="/suscripcion", tags=["suscripcion"])
+_intentos_de_pago = RateLimiter(config.PAGOS_POR_CUENTA, 15 * 60, config.DATA_DIR / "limite_pagos.json")
 
 
 class DatosPago(BaseModel):
@@ -34,6 +36,9 @@ def contratar_pro(datos: DatosPago, usuario: Usuario = Depends(usuario_actual)):
         raise HTTPException(503, "Pro estará disponible muy pronto.")
     if not usuario.email_verificado:
         raise HTTPException(403, "Confirma tu correo antes de contratar Pro. Te podemos reenviar el enlace desde tu perfil.")
+    espera = _intentos_de_pago.acquire(str(usuario.id))
+    if espera:
+        raise HTTPException(429, f"Demasiados intentos de pago. Espera {max(1, round(espera / 60))} min e intenta de nuevo.")
     correo_mp = usuario.email
     if config.MP_MODO_PRUEBA and not datos.usar_guardada:
         # Con credenciales de prueba, Mercado Pago exige un comprador de prueba. Solo cambia el correo que se le manda.

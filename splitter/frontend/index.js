@@ -341,12 +341,22 @@
       return;
     }
     audioFile = file;
+    calentarGpu();
     $('file-name').textContent = file.name;
     const size = file.size < 1024 * 1024 ? `${Math.ceil(file.size / 1024)} KB` : `${(file.size / 1024 / 1024).toFixed(1)} MB`;
     $('file-meta').textContent = `${size} · ${duration === null ? 'Duración no disponible' : `${clock(duration)} min`}`;
     $('upload-prompt').hidden = true;
     $('file-summary').hidden = false;
     updateAction();
+  }
+
+  // Pro: al elegir el audio se enciende su GPU y se carga el modelo mientras sube, asi el trabajo empieza
+  // sin esperar el arranque. No queda nada encendido: la GPU se apaga sola a los 2 minutos sin trabajo.
+  function calentarGpu() {
+    if (!['pro', 'admin'].includes(cuenta()?.plan)) return;
+    const data = new FormData();
+    data.append('preset', presetFor(mode) || '2stem');
+    fetch('/api/gpu/calentar', { method: 'POST', body: data, headers: auth() }).catch(() => {});
   }
 
   fileInput.addEventListener('change', () => selectFile(fileInput.files[0]));

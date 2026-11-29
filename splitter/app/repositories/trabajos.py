@@ -64,6 +64,7 @@ def marcar_borrado(db: Session, trabajo_id: str, ahora: datetime, cancelado: boo
         return
     if cancelado:
         trabajo.estado, trabajo.mensaje_error, trabajo.terminado_en = "error", CANCELADO, ahora
+    trabajo.borrado_en = ahora
     for resultado in trabajo.resultados:
         resultado.expira_en = min(resultado.expira_en, ahora)
     db.commit()
@@ -82,7 +83,8 @@ def listar_por_usuario(db: Session, usuario_id: int, desde: datetime) -> List[Tr
     consulta = (
         select(Trabajo)
         .options(selectinload(Trabajo.resultados))
-        .where(Trabajo.usuario_id == usuario_id, Trabajo.creado_en >= desde)
+        # Los que borró el usuario no salen (la fila se queda para el límite del plan)
+        .where(Trabajo.usuario_id == usuario_id, Trabajo.creado_en >= desde, Trabajo.borrado_en.is_(None))
         .order_by(Trabajo.creado_en.desc())
     )
     return list(db.scalars(consulta))

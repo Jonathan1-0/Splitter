@@ -6,6 +6,7 @@ from typing import List, Optional
 from sqlalchemy import select
 from sqlalchemy.orm import Session, joinedload
 
+from .. import cifrado
 from ..models.tablas import MetodoPago, Pago, Plan, Suscripcion
 
 
@@ -43,7 +44,9 @@ def crear_suscripcion(db: Session, usuario_id: int, plan: Plan, inicio: datetime
 
 
 def crear_metodo_pago(db: Session, usuario_id: int, marca: str, ultimos4: str, token: str) -> MetodoPago:
-    metodo = MetodoPago(usuario_id=usuario_id, marca=marca, ultimos4=ultimos4, token_pasarela=token)
+    metodo = MetodoPago(
+        usuario_id=usuario_id, marca=marca, ultimos4=ultimos4, token_pasarela=token, token_hash=cifrado.huella(token)
+    )
     db.add(metodo)
     db.flush()
     return metodo

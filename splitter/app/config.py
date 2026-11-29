@@ -82,6 +82,11 @@ MODAL_APP = os.getenv("SPLITTER_MODAL_APP", "splitter-gpu-l4")
 MODAL_APP_PRO = os.getenv("SPLITTER_MODAL_APP_PRO", "splitter-gpu-l40s")
 # Minutos que se espera una GPU. 0 = sin límite
 MODAL_START_MINUTES = _int("SPLITTER_MODAL_START_MINUTES", 5)
+# Pro: si su GPU (MODAL_APP_PRO) no arranca en estos segundos, el mismo trabajo se manda también a la de
+# MODAL_APP (suele estar encendida) y se queda la que empiece primero. 0 = sin respaldo
+MODAL_RESPALDO_SEGUNDOS = _int("SPLITTER_MODAL_RESPALDO_SEGUNDOS", 20)
+# Pro: al elegir un archivo se enciende su GPU y se carga el modelo mientras sube (se apaga sola a los 2 min)
+MODAL_CALENTAR = os.getenv("SPLITTER_MODAL_CALENTAR", "1") == "1"
 # Volume de Modal donde se guardan las pistas de las cuentas (el disco del servidor es solo caché).
 # Vacío = solo en disco. Con el motor de prueba (fake) va vacío por defecto.
 VOLUMEN = os.getenv("SPLITTER_VOLUMEN", "splitter-audios" if ENGINE == "modal" else "").strip()
@@ -92,6 +97,8 @@ ALLOWED_ORIGINS = [o.strip() for o in os.getenv("SPLITTER_ALLOWED_ORIGINS", "").
 
 # Límites contra quien prueba contraseñas o crea cuentas en masa
 LOGIN_POR_IP = _int("SPLITTER_LOGIN_POR_IP", 30)  # intentos cada 15 min por IP
+# Intentos de pagar Pro cada 15 min por cuenta: frena a quien prueba tarjetas robadas una tras otra
+PAGOS_POR_CUENTA = _int("SPLITTER_PAGOS_POR_CUENTA", 5)
 LOGIN_FALLOS_POR_CUENTA = _int("SPLITTER_LOGIN_FALLOS_POR_CUENTA", 8)  # fallos cada 15 min por correo
 REGISTROS_POR_IP = _int("SPLITTER_REGISTROS_POR_IP", 10)  # cuentas nuevas por hora por IP
 CORREOS_POR_CUENTA = _int("SPLITTER_CORREOS_POR_CUENTA", 5)  # correos de verificación por hora

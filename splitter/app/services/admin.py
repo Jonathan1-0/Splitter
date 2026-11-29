@@ -181,7 +181,7 @@ def pagos(pagina: int = 1) -> dict:
 
 
 # Vista de la base: tablas completas en solo lectura, sin columnas secretas
-OCULTAS = {"password_hash", "totp_secreto", "token", "token_pasarela"}
+OCULTAS = {"password_hash", "totp_secreto", "token", "token_pasarela", "token_hash", "mp_preapproval_id"}
 
 
 def _valor(columna: str, valor):

@@ -8,6 +8,7 @@ import os
 import queue
 import re
 import shutil
+import threading
 import time
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
@@ -214,6 +215,26 @@ async def _audio_seconds(path: Path) -> float:
 
 
 # Crear el trabajo
+# Una vez por minuto y medio por cuenta: el contenedor dura encendido 2 minutos sin trabajo
+_calentados = RateLimiter(1, 90)
+
+
+@app.post("/api/gpu/calentar", status_code=202)
+def calentar_gpu(preset: str = Form(config.DEFAULT_PRESET), usuario: Optional[Usuario] = Depends(usuario_opcional)):
+    """Pro y admin: enciende su GPU y carga el modelo mientras eligen y suben el audio, para que su trabajo
+    empiece sin esperar el arranque. No deja nada encendido: Modal la apaga a los 2 minutos sin trabajo."""
+    if preset not in config.PRESETS:
+        raise HTTPException(400, "Preset inválido.")
+    calentar = getattr(engine, "calentar", None)
+    if (
+        not config.MODAL_CALENTAR or calentar is None or usuario is None
+        or cuotas.prioridad(usuario.id) != 0 or _calentados.acquire(str(usuario.id))
+    ):
+        return {"calentando": False}
+    threading.Thread(target=calentar, args=(preset,), daemon=True).start()
+    return {"calentando": True}
+
+
 @app.post("/api/jobs", status_code=202)
 async def create_job(
     request: Request,

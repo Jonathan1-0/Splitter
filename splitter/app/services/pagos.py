@@ -17,7 +17,7 @@ from fastapi import HTTPException
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 
-from .. import config
+from .. import cifrado, config
 from ..database import SessionLocal, ahora_utc
 from ..models.tablas import MetodoPago, Pago, Usuario
 from ..repositories import suscripciones as repo_suscripciones
@@ -209,7 +209,7 @@ def _sincronizar(preapproval_id: str) -> str:
     pausar_ids, correos = [], []
     estado = "procesando"
     with SessionLocal() as db:
-        metodo = db.scalar(select(MetodoPago).where(MetodoPago.token_pasarela == preapproval_id).order_by(MetodoPago.id.desc()))
+        metodo = db.scalar(select(MetodoPago).where(MetodoPago.token_hash == cifrado.huella(preapproval_id)).order_by(MetodoPago.id.desc()))
         if metodo is None:
             return "desconocido"
         usuario = db.get(Usuario, metodo.usuario_id)
