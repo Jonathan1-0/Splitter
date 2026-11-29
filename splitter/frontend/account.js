@@ -111,8 +111,7 @@
   }
 
   // ---------- Muro de cuenta ----------
-  // Se exige cuenta solo para "Contratar Pro". Separar no la pide: sin cuenta se usan los limites de
-  // invitado (por IP, en config.py), parecidos al plan gratis.
+  // Se exige cuenta para "Contratar Pro" y para separar audio (index.js llama a pedirCuenta).
   let wall = null;
   function abrirLogin(modo) {
     const boton = $('nav-register') ? (modo === 'registro' ? $('nav-register') : document.querySelector('.nav-login')) : null;
