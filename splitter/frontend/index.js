@@ -53,9 +53,7 @@
     const formats = cfg.accepted_extensions.map((ext) => ext.replace('.', '').toUpperCase()).join(', ');
     const minutes = maxMinutes();
     const parts = [formats, `Hasta ${cfg.max_upload_mb} MB`, `Máximo ${minutes} ${minutes === 1 ? 'minuto' : 'minutos'}`];
-    // Sin sesion: limite diario de invitados (si el servidor lo informa).
-    const diarios = cfg.invitado?.max_jobs_per_day;
-    if (!sesion() && diarios != null) parts.push(`${diarios} ${diarios === 1 ? 'audio' : 'audios'} al día sin cuenta`);
+    if (!sesion()) parts.push('Necesitas una cuenta para separar');
     box.replaceChildren();
     parts.forEach((text, index) => {
       if (index) { const dot = document.createElement('span'); dot.textContent = '·'; box.append(dot); }
@@ -632,6 +630,8 @@
   form.addEventListener('submit', async (event) => {
     event.preventDefault();
     if ($('start-button').disabled) return;
+    // Separar necesita cuenta: sin sesion se abre el aviso para iniciar sesion o crear una.
+    if (!sesion()) { window.pedirCuenta?.('Para separar audio necesitas una cuenta. Crea una gratis o inicia sesión y vuelve aquí.'); return; }
     // Si la cuenta ya no tiene separaciones, se avisa sin subir nada ni mover la pagina.
     if (sinSeparaciones(window.getSesion?.()?.cuenta)) {
       await window.refrescarCuenta?.();   // por si el periodo ya se renovo
