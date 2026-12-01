@@ -379,6 +379,11 @@ class JobManager:
                 carpeta = config.DATA_DIR / fila.id
                 entradas = list(carpeta.glob("input.*"))
                 job = _job_desde_fila(fila)
+                if job is None:
+                    log.warning(
+                        "Fila pendiente %s sin trabajo restaurable (trabajo %s); se omite", fila.id, fila.id
+                    )
+                    continue
                 job.prioridad = 0 if plan_vigente(db, fila.usuario_id) in PLANES_PRIORITARIOS else 1
                 if entradas and self._reencolar(job, entradas[0]):
                     repo_trabajos.actualizar_estado(db, fila.id, "en_cola", 0)
